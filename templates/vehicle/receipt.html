@@ -1,0 +1,143 @@
+{% extends "layout.html" %}
+{% block content %}
+
+<style>
+    @media print {
+
+        .navbar,
+        .no-print,
+        .toast-container {
+            display: none !important;
+        }
+
+        body {
+            background: #fff !important;
+            color: #111 !important;
+        }
+
+        body::before {
+            display: none !important;
+        }
+
+        .container {
+            max-width: 100% !important;
+            padding: 0 !important;
+        }
+
+        .receipt-card {
+            background: #fff !important;
+            border: 2px solid #333 !important;
+            box-shadow: none !important;
+            color: #111 !important;
+        }
+
+        .receipt-card * {
+            color: #111 !important;
+        }
+
+        .receipt-header {
+            background: #f5f5f5 !important;
+            border-color: #ccc !important;
+        }
+
+        .receipt-row {
+            border-color: #eee !important;
+        }
+    }
+</style>
+
+<div class="no-print" style="margin-bottom: 1rem;">
+    <a href="/history" class="link">← Back to History</a>
+</div>
+
+<div class="glass-card receipt-card" style="max-width: 520px; margin: 0 auto;">
+
+    <!-- Receipt Header -->
+    <div class="receipt-header"
+        style="text-align: center; padding: 1.5rem; background: var(--primary-dim); border-radius: var(--radius) var(--radius) 0 0; margin: -2rem -2rem 1.5rem -2rem; border-bottom: 1px solid var(--border);">
+        <div style="font-size: 2rem; margin-bottom: 0.5rem;">⛽</div>
+        <h2 style="margin-bottom: 0.25rem; font-size: 1.5rem;">Fuel Pay</h2>
+        <p style="color: var(--text-muted); font-size: 0.82rem;">Digital Fuel Receipt</p>
+    </div>
+
+    <!-- Receipt Number & Status -->
+    <div style="text-align: center; margin-bottom: 1.5rem;">
+        <div style="font-size: 0.78rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.06em;">
+            Receipt #{{ req.id }}</div>
+        <span class="badge {{ req.status }}" style="margin-top: 0.5rem;">{{ req.status.upper() }}</span>
+    </div>
+
+    <!-- Receipt Details -->
+    <div style="border-top: 1px dashed var(--border); border-bottom: 1px dashed var(--border); padding: 1rem 0;">
+        <div class="receipt-row"
+            style="display: flex; justify-content: space-between; padding: 0.5rem 0; border-bottom: 1px solid var(--border);">
+            <span style="color: var(--text-muted); font-size: 0.88rem;">Vehicle</span>
+            <strong>{{ vehicle.vehicle_id }}</strong>
+        </div>
+        <div class="receipt-row"
+            style="display: flex; justify-content: space-between; padding: 0.5rem 0; border-bottom: 1px solid var(--border);">
+            <span style="color: var(--text-muted); font-size: 0.88rem;">Driver</span>
+            <strong>{{ vehicle.driver_name }}</strong>
+        </div>
+        <div class="receipt-row"
+            style="display: flex; justify-content: space-between; padding: 0.5rem 0; border-bottom: 1px solid var(--border);">
+            <span style="color: var(--text-muted); font-size: 0.88rem;">Pump</span>
+            <strong>Pump {{ req.pump_number }}</strong>
+        </div>
+        <div class="receipt-row"
+            style="display: flex; justify-content: space-between; padding: 0.5rem 0; border-bottom: 1px solid var(--border);">
+            <span style="color: var(--text-muted); font-size: 0.88rem;">Fuel Type</span>
+            <strong>{{ req.fuel_type | capitalize }} ({{ req.fuel_variant | capitalize }})</strong>
+        </div>
+        <div class="receipt-row"
+            style="display: flex; justify-content: space-between; padding: 0.5rem 0; border-bottom: 1px solid var(--border);">
+            <span style="color: var(--text-muted); font-size: 0.88rem;">Price / Litre</span>
+            <strong>₹{{ price_per_litre }}</strong>
+        </div>
+        <div class="receipt-row"
+            style="display: flex; justify-content: space-between; padding: 0.5rem 0; border-bottom: 1px solid var(--border);">
+            <span style="color: var(--text-muted); font-size: 0.88rem;">Quantity</span>
+            <strong>{{ "%.2f"|format(req.liters) }} L</strong>
+        </div>
+    </div>
+
+    <!-- Total Amount -->
+    <div style="display: flex; justify-content: space-between; padding: 1rem 0; font-size: 1.2rem; font-weight: 800;">
+        <span style="color: var(--primary);">Total Amount</span>
+        <span style="color: var(--success);">₹{{ "%.2f"|format(req.amount) }}</span>
+    </div>
+
+    <!-- Payment Info -->
+    <div
+        style="background: var(--surface-2); border-radius: var(--radius-sm); padding: 0.75rem 1rem; margin-bottom: 1rem;">
+        <div style="display: flex; justify-content: space-between; font-size: 0.85rem;">
+            <span style="color: var(--text-muted);">Payment Method</span>
+            <span style="color: #a78bfa; font-weight: 600;">
+                {% if req.payment_source == 'wallet' %}💳 Wallet{% else %}{{ req.payment_source or 'N/A' }}{% endif %}
+            </span>
+        </div>
+    </div>
+
+    <!-- Timestamps -->
+    <div style="font-size: 0.78rem; color: var(--text-muted); text-align: center; margin-top: 1rem;">
+        <div>Requested: {{ req.created_at[:19] | replace('T', ' ') }}</div>
+        {% if req.updated_at and req.updated_at != req.created_at %}
+        <div>Completed: {{ req.updated_at[:19] | replace('T', ' ') }}</div>
+        {% endif %}
+    </div>
+
+    <!-- Footer -->
+    <div
+        style="text-align: center; margin-top: 1.5rem; padding-top: 1rem; border-top: 1px dashed var(--border); font-size: 0.78rem; color: var(--text-muted);">
+        Thank you for choosing Fuel Pay! 🚗⛽
+    </div>
+</div>
+
+<!-- Print Button -->
+<div class="no-print" style="text-align: center; margin-top: 1.5rem;">
+    <button onclick="window.print()" class="btn btn-primary" style="padding: 0.6rem 1.5rem;">
+        🖨️ Print Receipt
+    </button>
+</div>
+
+{% endblock %}

@@ -1,0 +1,42 @@
+{% extends "layout.html" %}
+{% block content %}
+
+<div style="text-align: center; padding: 4rem 1rem 3rem;">
+    <div style="font-size: 4rem; margin-bottom: 1rem; animation: float 3s ease-in-out infinite; display: inline-block;">
+        🚗</div>
+    <h1
+        style="font-size: 2.6rem; font-weight: 800; color: var(--text); letter-spacing: -0.04em; margin-bottom: 0.75rem;">
+        Vehicle <span style="color: var(--primary);">Portal</span>
+    </h1>
+    <p style="color: var(--text-sub); font-size: 1rem; max-width: 420px; margin: 0 auto 2.5rem; line-height: 1.65;">
+        Register your vehicle, request fuel, and track payments — all in one place.
+    </p>
+
+    <div style="display: flex; justify-content: center; flex-wrap: wrap; gap: 1rem;">
+        <a href="/login" class="btn btn-primary">🔑 Vehicle Login</a>
+        <a href="/register" class="btn btn-secondary">📝 Register Vehicle</a>
+    </div>
+</div>
+
+<div class="dashboard-grid" style="margin-top: 1.5rem;">
+    <div class="stat-card">
+        <span class="stat-icon">📝</span>
+        <div class="stat-label">Step 1</div>
+        <div class="stat-value" style="font-size: 1.3rem; color: var(--primary);">Register</div>
+        <div class="stat-sub">Enter your vehicle number, driver name, and balances.</div>
+    </div>
+    <div class="stat-card">
+        <span class="stat-icon">🔑</span>
+        <div class="stat-label">Step 2</div>
+        <div class="stat-value" style="font-size: 1.3rem; color: var(--accent);">Login</div>
+        <div class="stat-sub">Sign in with your vehicle number to access the dashboard.</div>
+    </div>
+    <div class="stat-card">
+        <span class="stat-icon">⛽</span>
+        <div class="stat-label">Step 3</div>
+        <div class="stat-value" style="font-size: 1.3rem; color: var(--success);">Request Fuel</div>
+        <div class="stat-sub">Choose pump, fuel type, and amount. Payments are automatic.</div>
+    </div>
+</div>
+
+{% endblock %}

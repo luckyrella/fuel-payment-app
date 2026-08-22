@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>⛽ Fuel Pay — Vehicle Portal</title>
+    <meta name="description" content="Register your vehicle, request fuel, and track payments digitally.">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+
+    <nav class="navbar">
+        <a class="nav-brand" href="/">Fuel Pay</a>
+        <button class="hamburger" id="hamburger" aria-label="Toggle menu">
+            <span></span>
+            <span></span>
+            <span></span>
+        </button>
+        <div class="nav-links" id="navLinks">
+            {% if not session.get("role") %}
+            <a href="/register">Register</a>
+            <a href="/login">Login</a>
+            {% endif %}
+            {% if session.get("role") == "vehicle" %}
+            <a href="/dashboard">Dashboard</a>
+            <a href="/history">History</a>
+            <a href="/recharge">Recharge</a>
+            <form method="POST" action="/logout" style="display:inline; margin:0;"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit" style="background:none; border:none; color:inherit; cursor:pointer; font:inherit; padding:0;">Logout</button></form>
+            {% endif %}
+        </div>
+    </nav>
+
+    <div class="container">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+        <div class="flash-messages">
+            {% for category, message in messages %}
+            <div class="alert {{ category }}">
+                <span class="alert-icon">
+                    {% if category == 'success' %}✅{% elif category == 'error' %}❌{% elif category == 'info' %}ℹ️{% else
+                    %}ℹ️{% endif %}
+                </span>
+                {{ message }}
+            </div>
+            {% endfor %}
+        </div>
+        {% endif %}
+        {% endwith %}
+
+        {% block content %}{% endblock %}
+    </div>
+
+    <!-- Toast Notification Container -->
+    <div id="toast-container" class="toast-container"></div>
+
+    <script src="{{ url_for('static', filename='script.js') }}"></script>
+
+    {% if session.get("role") == "vehicle" %}
+    <script src="{{ url_for('static', filename='socket.io.min.js') }}"></script>
+    <script>
+        (function () {
+            // Connect to vehicle namespace
+            const socket = io("/vehicle", { transports: ["websocket", "polling"] });
+
+            socket.on("connected", function (data) {
+                console.log("🔌 Vehicle WS:", data.msg);
+            });
+
+            socket.on("status_update", function (data) {
+                // Show toast notification
+                let msg = "";
+                let type = "info";
+                if (data.status === "completed") {
+                    msg = `✅ Fuel dispensed! ₹${parseFloat(data.amount).toFixed(2)} deducted from wallet.`;
+                    type = "success";
+                } else if (data.status === "failed") {
+                    msg = `❌ Payment failed — insufficient wallet balance.`;
+                    type = "error";
+                } else if (data.status === "rejected") {
+                    msg = `🚫 Your fuel request was rejected by the operator.`;
+                    type = "error";
+                }
+                if (msg) showToast(msg, type);
+
+                // Update wallet balance on page
+                const walletEls = document.querySelectorAll("[data-wallet-balance]");
+                if (data.wallet_balance !== undefined) {
+                    walletEls.forEach(el => {
+                        el.textContent = "₹" + parseFloat(data.wallet_balance).toFixed(2);
+                    });
+                }
+
+                // Update status badge
+                const statusBadge = document.querySelector("[data-request-status]");
+                if (statusBadge && data.status) {
+                    statusBadge.className = "badge " + data.status;
+                    statusBadge.textContent = data.status.toUpperCase();
+                }
+
+                // Play notification sound
+                playNotificationSound();
+            });
+
+            // Poll for status every 8 seconds as fallback
+            setInterval(() => {
+                fetch("/api/status")
+                    .then(r => r.json())
+                    .then(data => {
+                        const walletEls = document.querySelectorAll("[data-wallet-balance]");
+                        walletEls.forEach(el => {
+                            el.textContent = "₹" + parseFloat(data.wallet_balance).toFixed(2);
+                        });
+                    })
+                    .catch(() => { });
+            }, 8000);
+        })();
+    </script>
+    {% endif %}
+
+</body>
+
+</html>

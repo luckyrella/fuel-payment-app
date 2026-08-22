@@ -1,0 +1,816 @@
+{% extends "layout.html" %}
+{% block content %}
+
+<div class="page-title" style="display:flex; justify-content:space-between; align-items:center;">
+    <div>🔐 <span>Admin <span class="title-accent">Dashboard</span></span></div>
+    <div>
+        <a href="/admin/export/csv?type=fuel" class="btn btn-secondary" style="font-size:0.8rem; padding:0.4rem 0.8rem;">📥 Export Fuel</a>
+        <a href="/admin/export/csv?type=recharges" class="btn btn-secondary" style="font-size:0.8rem; padding:0.4rem 0.8rem;">📥 Export Recharges</a>
+    </div>
+</div>
+
+<style>
+    .tab-btn {
+        padding: 0.6rem 1.2rem;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        color: var(--text-muted);
+        border-radius: 8px;
+        cursor: pointer;
+        font-size: 0.9rem;
+        transition: all 0.2s;
+    }
+    .tab-btn:hover {
+        background: var(--surface-hover);
+        color: var(--text);
+    }
+    .tab-btn.active {
+        background: var(--primary);
+        color: white;
+        border-color: var(--primary);
+    }
+    .tab-content {
+        display: none;
+        animation: fadeIn 0.3s;
+    }
+    .tab-content.active {
+        display: block;
+    }
+    .tabs-container {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        margin-bottom: 2rem;
+    }
+    @keyframes fadeIn {
+        from { opacity: 0; transform: translateY(5px); }
+        to { opacity: 1; transform: translateY(0); }
+    }
+</style>
+
+<div class="tabs-container">
+    <button class="tab-btn active" onclick="showTab('tab-dashboard', this)">📊 Dashboard Stats</button>
+    <button class="tab-btn" onclick="showTab('tab-prices', this)">💰 Manage Prices</button>
+    <button class="tab-btn" onclick="showTab('tab-vehicles', this)">🚗 Vehicles</button>
+    <button class="tab-btn" onclick="showTab('tab-transactions', this)">⛽ Fuel Transactions</button>
+    <button class="tab-btn" onclick="showTab('tab-recharges', this)">🔋 Recharges</button>
+    <button class="tab-btn" onclick="showTab('tab-analytics', this)">📈 Analytics</button>
+    <button class="tab-btn" onclick="showTab('tab-cancelled', this)">🚫 Cancelled/Failed</button>
+    <button class="tab-btn" onclick="showTab('tab-operators', this)">👷 Operators</button>
+    <button class="tab-btn" onclick="showTab('tab-inventory', this)">🛢 Fuel Inventory</button>
+    <button class="tab-btn" onclick="showTab('tab-activity', this)">🔔 Activity Log</button>
+    <button class="tab-btn" onclick="showTab('tab-settings', this)">⚙️ Station Settings</button>
+</div>
+
+<script>
+function showTab(tabId, btn) {
+    document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
+    document.getElementById(tabId).classList.add('active');
+    btn.classList.add('active');
+}
+</script>
+
+<div id="tab-dashboard" class="tab-content active">
+<!-- ── Revenue & Fuel Stats ──────────────────────────────────── -->
+<div class="dashboard-grid" style="margin-bottom: 2rem; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));">
+    <div class="stat-card">
+        <span class="stat-icon">⛽</span>
+        <div class="stat-label">Total Fuel Sold</div>
+        <div class="stat-value" style="color: var(--accent);" data-stat="total_liters">{{
+            "%.2f"|format(fuel_stats.total_liters) }} L</div>
+    </div>
+    <div class="stat-card">
+        <span class="stat-icon">💰</span>
+        <div class="stat-label">Fuel Revenue</div>
+        <div class="stat-value" style="color: var(--success);" data-stat="fuel_revenue">₹{{
+            "%.2f"|format(fuel_stats.total_fuel_revenue) }}</div>
+    </div>
+    <div class="stat-card">
+        <span class="stat-icon">🔋</span>
+        <div class="stat-label">Total Recharges</div>
+        <div class="stat-value" style="color: var(--primary);" data-stat="recharge_total">₹{{
+            "%.2f"|format(recharge_stats.total_recharge_amount) }}</div>
+        <div class="stat-sub">{{ recharge_stats.recharge_count }} transactions</div>
+    </div>
+    <div class="stat-card">
+        <span class="stat-icon">📊</span>
+        <div class="stat-label">Combined Revenue</div>
+        <div class="stat-value" style="color: var(--warning);">₹{{ "%.2f"|format(fuel_stats.total_fuel_revenue +
+            recharge_stats.total_recharge_amount) }}</div>
+    </div>
+</div>
+
+<!-- ── Request Stats ─────────────────────────────────────────── -->
+{% set total = requests | length %}
+{% set completed_count = requests | selectattr('status', 'equalto', 'completed') | list | length %}
+{% set pending_count = requests | selectattr('status', 'equalto', 'pending') | list | length %}
+{% set failed_count = requests | selectattr('status', 'equalto', 'failed') | list | length %}
+{% set cancelled_count = cancelled_requests | length %}
+
+<div class="dashboard-grid" style="margin-bottom: 2rem; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));">
+    <div class="stat-card">
+        <span class="stat-icon">📋</span>
+        <div class="stat-label">Total Requests</div>
+        <div class="stat-value">{{ total }}</div>
+    </div>
+    <div class="stat-card">
+        <span class="stat-icon">✅</span>
+        <div class="stat-label">Completed</div>
+        <div class="stat-value" style="color: var(--success);">{{ completed_count }}</div>
+    </div>
+    <div class="stat-card">
+        <span class="stat-icon">⏳</span>
+        <div class="stat-label">Pending</div>
+        <div class="stat-value" style="color: var(--warning);">{{ pending_count }}</div>
+    </div>
+    <div class="stat-card">
+        <span class="stat-icon">❌</span>
+        <div class="stat-label">Failed</div>
+        <div class="stat-value" style="color: var(--danger);">{{ failed_count }}</div>
+    </div>
+    <div class="stat-card">
+        <span class="stat-icon">🚫</span>
+        <div class="stat-label">Cancelled/Rejected</div>
+        <div class="stat-value" style="color: #94a3b8;">{{ cancelled_count }}</div>
+    </div>
+</div>
+
+</div><!-- end tab-dashboard -->
+
+<div id="tab-prices" class="tab-content">
+<!-- ── Fuel Prices Management ──────────────────────────────────── -->
+<div class="section-divider">💰 Manage Fuel Prices</div>
+<div class="glass-card" style="margin-bottom: 2rem;">
+    <form method="POST" action="/admin/update_prices" class="price-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() if csrf_token else '' }}">
+        {% for row in fuel_prices %}
+        <div class="form-group">
+            <label>{{ row.fuel_key | replace('_', ' ') | title }} (₹/L)</label>
+            <input type="number" step="0.01" name="{{ row.fuel_key }}" value="{{ row.price_per_litre }}" required>
+        </div>
+        {% endfor %}
+        <div class="form-group" style="display: flex; align-items: flex-end;">
+            <button type="submit" class="btn btn-primary" style="height: 42px;">Update Prices</button>
+        </div>
+    </form>
+</div>
+</div><!-- end tab-prices -->
+
+<div id="tab-analytics" class="tab-content">
+<!-- ── Analytics Charts ──────────────────────────────────────── -->
+<div class="section-divider">📈 Analytics</div>
+<div class="dashboard-grid" style="grid-template-columns: 1fr 1fr; margin-bottom: 2rem;">
+    <div class="chart-container">
+        <h3 style="margin-bottom: 1rem; font-size:1rem;">Daily Revenue (Last 7 Days)</h3>
+        <canvas id="revenueChart"></canvas>
+    </div>
+    <div class="chart-container">
+        <h3 style="margin-bottom: 1rem; font-size:1rem;">Fuel Types Breakdown</h3>
+        <canvas id="fuelTypeChart"></canvas>
+    </div>
+    <div class="chart-container">
+        <h3 style="margin-bottom: 1rem; font-size:1rem;">Request Statuses</h3>
+        <canvas id="statusChart"></canvas>
+    </div>
+    <div class="chart-container">
+        <h3 style="margin-bottom: 1rem; font-size:1rem;">👷 Operator Sales (Liters)</h3>
+        <canvas id="operatorSalesChart"></canvas>
+    </div>
+</div>
+</div><!-- end tab-analytics -->
+
+<div id="tab-vehicles" class="tab-content">
+<!-- ── Registered Vehicles & Password Reset ────────────────────── -->
+<div class="dashboard-grid" style="grid-template-columns: 2fr 1fr; margin-bottom: 2rem; align-items: start;">
+    <div>
+        <div class="section-divider">🚗 Registered Vehicles</div>
+        <div class="table-container">
+    <table>
+        <thead>
+            <tr>
+                <th>Vehicle ID</th>
+                <th>Driver Name</th>
+                <th>Phone</th>
+                <th>Wallet Balance</th>
+                <th>Registered</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for v in vehicles %}
+            <tr>
+                <td><strong style="color:var(--text); font-weight:600;">{{ v.vehicle_id }}</strong></td>
+                <td>{{ v.driver_name }}</td>
+                <td>{{ v.phone or '—' }}</td>
+                <td><strong style="color: var(--success);">₹{{ "%.2f"|format(v.wallet_balance) }}</strong></td>
+                <td><span style="font-size: 0.8rem; color: var(--text-sub);">{{ v.created_at[:16] | replace('T', ' ')
+                        }}</span></td>
+            </tr>
+            {% endfor %}
+            {% if not vehicles %}
+            <tr>
+                <td colspan="5" style="text-align:center; padding: 3rem; color: var(--text-muted);">
+                    <div style="font-size: 2rem; margin-bottom: 0.5rem;">📭</div>
+                    No registered vehicles yet
+                </td>
+            </tr>
+            {% endif %}
+        </tbody>
+    </table>
+</div>
+    </div>
+    
+    <div class="glass-card">
+        <h3 style="margin-bottom: 1rem; font-size:1rem;">🔑 Reset Vehicle Password</h3>
+        <form method="POST" action="/admin/reset_password">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() if csrf_token else '' }}">
+            <div class="form-group">
+                <label>Vehicle ID</label>
+                <select name="vehicle_id" required>
+                    <option value="">-- Select Vehicle --</option>
+                    {% for v in vehicles %}
+                    <option value="{{ v.vehicle_id }}">{{ v.vehicle_id }} ({{ v.driver_name }})</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="form-group">
+                <label>New Password</label>
+                <input type="password" name="new_password" minlength="6" required placeholder="Minimum 6 characters">
+            </div>
+            <button type="submit" class="btn btn-warning" style="width: 100%;" onsubmit="return confirm('Are you sure you want to reset this password?');">Reset Password</button>
+        </form>
+    </div>
+</div>
+</div><!-- end tab-vehicles -->
+
+<div id="tab-transactions" class="tab-content">
+<!-- ── Fuel Transactions ─────────────────────────────────────── -->
+<div class="section-divider" style="margin-top: 3rem;">⛽ Fuel Transactions</div>
+<div class="table-container">
+    <table>
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>Vehicle</th>
+                <th>Driver</th>
+                <th>Pump</th>
+                <th>Operator</th>
+                <th>Fuel</th>
+                <th>Liters</th>
+                <th>Amount</th>
+                <th>Status</th>
+                <th>Payment</th>
+                <th>Timestamp</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for r in requests %}
+            <tr>
+                <td style="color: var(--text-muted); font-size: 0.8rem;">#{{ r.id }}</td>
+                <td><strong style="color:var(--text); font-weight:600;">{{ r.vehicle_id }}</strong></td>
+                <td>{{ r.driver_name }}</td>
+                <td>
+                    <span
+                        style="display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; background: var(--primary-dim); border-radius:6px; font-size:0.8rem; color: var(--primary);">{{
+                        r.pump_number }}</span>
+                </td>
+                <td>
+                    <span style="font-size: 0.85rem; color: var(--text-sub);">{{ r.operator_name or '—' }}</span>
+                </td>
+                <td>
+                    <span style="font-size: 0.875rem;">{{ r.fuel_type | capitalize }}</span>
+                    <span style="display:block; font-size:0.74rem; color: var(--text-muted);">{{ r.fuel_variant |
+                        capitalize }}</span>
+                </td>
+                <td>{{ "%.2f"|format(r.liters) }}</td>
+                <td><strong style="color: var(--text);">₹{{ "%.2f"|format(r.amount) }}</strong></td>
+                <td><span class="badge {{ r.status }}">{{ r.status.upper() }}</span></td>
+                <td>
+                    {% if r.payment_source == 'wallet' %}
+                    <span
+                        style="display:inline-flex; align-items:center; gap:0.3rem; font-size:0.82rem; color: #a78bfa; font-weight:600;">💳
+                        Wallet</span>
+                    {% else %}
+                    <span style="color: var(--text-muted); font-size: 0.82rem;">{{ r.payment_source or '—' }}</span>
+                    {% endif %}
+                </td>
+                <td>
+                    <span style="font-size: 0.8rem; color: var(--text-sub);">{{ r.created_at[:16] | replace('T', ' ')
+                        }}</span>
+                    {% if r.updated_at and r.updated_at != r.created_at %}
+                    <span
+                        style="display:block; font-size:0.7rem; color: var(--text-muted); margin-top:0.15rem;">Updated:
+                        {{ r.updated_at[:16] | replace('T', ' ') }}</span>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+            {% if not requests %}
+            <tr>
+                <td colspan="11" style="text-align:center; padding: 3rem; color: var(--text-muted);">
+                    <div style="font-size: 2rem; margin-bottom: 0.5rem;">📭</div>
+                    No fuel transactions yet
+                </td>
+            </tr>
+            {% endif %}
+        </tbody>
+    </table>
+</div>
+</div><!-- end tab-transactions -->
+
+<div id="tab-cancelled" class="tab-content">
+<!-- ── Cancelled / Rejected / Expired ──────────────────────────── -->
+<div class="section-divider" style="margin-top: 3rem;">🚫 Cancelled / Rejected / Expired</div>
+<div class="table-container">
+    <table>
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>Vehicle</th>
+                <th>Driver</th>
+                <th>Pump</th>
+                <th>Fuel</th>
+                <th>Liters</th>
+                <th>Amount</th>
+                <th>Status</th>
+                <th>Requested</th>
+                <th>Updated</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for r in cancelled_requests %}
+            <tr>
+                <td style="color: var(--text-muted); font-size: 0.8rem;">#{{ r.id }}</td>
+                <td><strong style="color:var(--text); font-weight:600;">{{ r.vehicle_id }}</strong></td>
+                <td>{{ r.driver_name }}</td>
+                <td>
+                    <span
+                        style="display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; background: var(--primary-dim); border-radius:6px; font-size:0.8rem; color: var(--primary);">{{
+                        r.pump_number }}</span>
+                </td>
+                <td>
+                    <span style="font-size: 0.875rem;">{{ r.fuel_type | capitalize }}</span>
+                    <span style="display:block; font-size:0.74rem; color: var(--text-muted);">{{ r.fuel_variant |
+                        capitalize }}</span>
+                </td>
+                <td>{{ "%.2f"|format(r.liters) }}</td>
+                <td><strong style="color: var(--text);">₹{{ "%.2f"|format(r.amount) }}</strong></td>
+                <td><span class="badge {{ r.status }}">{{ r.status.upper() }}</span></td>
+                <td><span style="font-size: 0.8rem; color: var(--text-sub);">{{ r.created_at[:16] | replace('T', ' ')
+                        }}</span></td>
+                <td><span style="font-size: 0.8rem; color: #94a3b8;">{{ r.updated_at[:16] | replace('T', ' ') }}</span>
+                </td>
+            </tr>
+            {% endfor %}
+            {% if not cancelled_requests %}
+            <tr>
+                <td colspan="10" style="text-align:center; padding: 3rem; color: var(--text-muted);">
+                    <div style="font-size: 2rem; margin-bottom: 0.5rem;">✨</div>
+                    No cancelled or rejected requests
+                </td>
+            </tr>
+            {% endif %}
+        </tbody>
+    </table>
+</div>
+</div><!-- end tab-cancelled -->
+
+<div id="tab-recharges" class="tab-content">
+<!-- ── Recharge Transactions ──────────────────────────────────── -->
+<div class="section-divider" style="margin-top: 3rem;">🔋 Wallet Recharges</div>
+<div class="table-container">
+    <table>
+        <thead>
+            <tr>
+                <th>Vehicle</th>
+                <th>Driver Name</th>
+                <th>Amount</th>
+                <th>Date & Time</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for r in recharges %}
+            <tr>
+                <td><strong style="color:var(--text); font-weight:600;">{{ r.vehicle_id }}</strong></td>
+                <td>{{ r.driver_name }}</td>
+                <td><strong style="color: var(--success);">+₹{{ "%.2f"|format(r.amount) }}</strong></td>
+                <td style="font-size: 0.85rem; color: var(--text-sub);">{{ r.created_at[:16] | replace('T', ' ') }}</td>
+            </tr>
+            {% endfor %}
+            {% if not recharges %}
+            <tr>
+                <td colspan="4" style="text-align:center; padding: 3rem; color: var(--text-muted);">
+                    <div style="font-size: 2rem; margin-bottom: 0.5rem;">📭</div>
+                    No recharges yet
+                </td>
+            </tr>
+            {% endif %}
+        </tbody>
+    </table>
+</div>
+</div><!-- end tab-recharges -->
+
+<div id="tab-activity" class="tab-content">
+<!-- ── Notification Log ──────────────────────────────────────── -->
+<div class="section-divider" style="margin-top: 3rem;">🔔 Recent Activity Notifications</div>
+<div class="glass-card" style="margin-bottom: 2rem; padding: 0;">
+    {% if notifications %}
+        {% for n in notifications %}
+        <div class="notification-item">
+            <div class="notif-icon">
+                {% if n.type == 'registration' %}📝
+                {% elif n.type == 'fuel_dispensed' %}⛽
+                {% elif n.type == 'recharge' %}💸
+                {% elif n.type == 'payment_failed' %}❌
+                {% elif n.type == 'password_reset' %}🔑
+                {% else %}ℹ️{% endif %}
+            </div>
+            <div class="notif-body">
+                <strong style="color:var(--text);">{{ n.vehicle_id }}</strong> ({{ n.driver_name }})
+                <br>
+                <span style="color:var(--text-sub);">{{ n.message }}</span>
+            </div>
+            <div class="notif-time">{{ n.created_at[:16] | replace('T', ' ') }}</div>
+        </div>
+        {% endfor %}
+    {% else %}
+        <div style="text-align:center; padding: 2rem; color: var(--text-muted);">No recent activities.</div>
+    {% endif %}
+</div>
+</div><!-- end tab-activity -->
+
+<div id="tab-operators" class="tab-content">
+<!-- ── Operator Management ──────────────────────────────────────── -->
+<div class="dashboard-grid" style="grid-template-columns: 2fr 1fr; margin-bottom: 2rem; align-items: start;">
+    <div>
+        <div class="section-divider">👷 Registered Operators</div>
+        <div class="table-container">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Full Name</th>
+                        <th>Username</th>
+                        <th>Pump</th>
+                        <th>Status</th>
+                        <th>Last Login</th>
+                        <th>Last Logout</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for op in operators %}
+                    <tr>
+                        <td><strong style="color:var(--text); font-weight:600;">{{ op.full_name }}</strong></td>
+                        <td>{{ op.username }}</td>
+                        <td>
+                            {% if op.assigned_pump %}
+                            <span style="display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; background: var(--primary-dim); border-radius:6px; font-size:0.85rem; color: var(--primary); font-weight:600;">{{ op.assigned_pump }}</span>
+                            {% else %}
+                            <span style="color: var(--text-muted);">—</span>
+                            {% endif %}
+                        </td>
+                        <td>
+                            {% if op.is_online %}
+                            <span style="display:inline-flex; align-items:center; gap:4px; font-size:0.8rem; font-weight:600; color: #10b981;"><span style="width:8px; height:8px; background:#10b981; border-radius:50%; display:inline-block;"></span> Online</span>
+                            {% else %}
+                            <span style="display:inline-flex; align-items:center; gap:4px; font-size:0.8rem; color: var(--text-muted);"><span style="width:8px; height:8px; background:var(--text-muted); border-radius:50%; display:inline-block;"></span> Offline</span>
+                            {% endif %}
+                        </td>
+                        <td><span style="font-size:0.78rem; color:var(--text-sub);">{{ (op.last_login or '—')[:16] | replace('T', ' ') }}</span></td>
+                        <td><span style="font-size:0.78rem; color:var(--text-sub);">{{ (op.last_logout or '—')[:16] | replace('T', ' ') }}</span></td>
+                        <td>
+                            <form method="POST" action="/admin/delete_operator/{{ op.id }}" style="margin:0;">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() if csrf_token else '' }}">
+                                <button type="submit" class="btn btn-danger" style="padding: 0.3rem 0.6rem; font-size: 0.78rem;" onclick="return confirm('Remove operator {{ op.full_name }}?');">🗑 Remove</button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                    {% if not operators %}
+                    <tr>
+                        <td colspan="7" style="text-align:center; padding: 3rem; color: var(--text-muted);">
+                            <div style="font-size: 2rem; margin-bottom: 0.5rem;">📭</div>
+                            No operators registered yet
+                        </td>
+                    </tr>
+                    {% endif %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="glass-card">
+        <h3 style="margin-bottom: 1rem; font-size:1rem;">➕ Register New Operator</h3>
+        <form method="POST" action="/admin/register_operator">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() if csrf_token else '' }}">
+            <div class="form-group">
+                <label>Full Name</label>
+                <input type="text" name="full_name" placeholder="Operator's full name" required>
+            </div>
+            <div class="form-group">
+                <label>Username</label>
+                <input type="text" name="username" placeholder="Login username" required minlength="3">
+            </div>
+            <div class="form-group">
+                <label>Password</label>
+                <input type="password" name="password" placeholder="Minimum 6 characters" required minlength="6">
+            </div>
+            <div class="form-group">
+                <label>Assign to Pump</label>
+                <select name="assigned_pump" required>
+                    <option value="">-- Select Pump --</option>
+                    {% for p in available_pumps %}
+                    <option value="{{ p }}">Pump {{ p }}</option>
+                    {% endfor %}
+                </select>
+                {% if not available_pumps %}
+                <span style="font-size: 0.78rem; color: var(--danger); margin-top: 0.25rem; display: block;">All pumps are assigned. Add more pumps in Station Settings first.</span>
+                {% endif %}
+            </div>
+            <button type="submit" class="btn btn-primary" style="width: 100%;" {% if not available_pumps %}disabled{% endif %}>Register Operator</button>
+        </form>
+    </div>
+</div>
+</div><!-- end tab-operators -->
+
+<div id="tab-inventory" class="tab-content">
+<!-- ── Fuel Inventory ──────────────────────────────────────── -->
+<div class="section-divider">🛢 Station Fuel Inventory</div>
+<div class="dashboard-grid" style="grid-template-columns: 1fr 1fr 1fr; margin-bottom: 2rem; align-items: start;">
+    {% for inv in fuel_inventory %}
+    <div class="glass-card" style="text-align:center;">
+        <h3 style="margin-bottom:0.5rem; font-size:1.1rem; text-transform:capitalize;">{{ inv.fuel_type }} Tank</h3>
+        {% set pct = ((inv.current_stock / inv.max_capacity) * 100) if inv.max_capacity > 0 else 0 %}
+        {% set bar_color = '#10b981' if pct > 40 else ('#f59e0b' if pct > 15 else '#ef4444') %}
+        <div style="background: var(--surface-2); border-radius: 10px; height: 24px; overflow: hidden; margin: 0.75rem 0;">
+            <div style="height: 100%; width: {{ pct }}%; background: {{ bar_color }}; border-radius: 10px; transition: width 0.5s;"></div>
+        </div>
+        <div style="font-size: 1.5rem; font-weight: 700; color: var(--text);">{{ '%.0f' | format(inv.current_stock) }}L</div>
+        <div style="font-size: 0.8rem; color: var(--text-muted);">of {{ '%.0f' | format(inv.max_capacity) }}L capacity ({{ '%.1f' | format(pct) }}%)</div>
+    </div>
+    {% endfor %}
+
+    <div class="glass-card">
+        <h3 style="margin-bottom: 1rem; font-size:1rem;">📦 Order Fuel</h3>
+        <form method="POST" action="/admin/order_fuel">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() if csrf_token else '' }}">
+            <div class="form-group">
+                <label>Fuel Type</label>
+                <select name="fuel_type" required>
+                    <option value="petrol">⛽ Petrol</option>
+                    <option value="diesel">🛢️ Diesel</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Quantity (Liters)</label>
+                <input type="number" name="quantity" placeholder="e.g. 2000" required min="1" step="1">
+            </div>
+            <button type="submit" class="btn btn-primary" style="width: 100%;">Place Order</button>
+        </form>
+    </div>
+</div>
+
+<div class="section-divider">📋 Fuel Orders</div>
+<div class="table-container" style="margin-bottom: 2rem;">
+    <table>
+        <thead>
+            <tr>
+                <th>#</th>
+                <th>Fuel Type</th>
+                <th>Quantity</th>
+                <th>Status</th>
+                <th>Ordered</th>
+                <th>Delivered</th>
+                <th>Action</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for o in fuel_orders %}
+            <tr>
+                <td>{{ o.id }}</td>
+                <td><span style="text-transform:capitalize;">{{ o.fuel_type }}</span></td>
+                <td><strong>{{ '%.0f' | format(o.quantity) }}L</strong></td>
+                <td>
+                    {% if o.order_status == 'pending' %}
+                    <span class="badge pending">PENDING</span>
+                    {% else %}
+                    <span class="badge completed">DELIVERED</span>
+                    {% endif %}
+                </td>
+                <td><span style="font-size: 0.8rem; color: var(--text-sub);">{{ o.ordered_at[:16] | replace('T', ' ') }}</span></td>
+                <td><span style="font-size: 0.8rem; color: var(--text-sub);">{{ (o.delivered_at or '—')[:16] | replace('T', ' ') if o.delivered_at else '—' }}</span></td>
+                <td>
+                    {% if o.order_status == 'pending' %}
+                    <form method="POST" action="/admin/deliver_order/{{ o.id }}" style="margin:0;">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() if csrf_token else '' }}">
+                        <button type="submit" class="btn btn-primary" style="padding: 0.3rem 0.6rem; font-size: 0.78rem;" onclick="return confirm('Mark this order as delivered?');">✅ Mark Delivered</button>
+                    </form>
+                    {% else %}
+                    <span style="color: var(--text-muted);">—</span>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+            {% if not fuel_orders %}
+            <tr>
+                <td colspan="7" style="text-align:center; padding: 3rem; color: var(--text-muted);">
+                    <div style="font-size: 2rem; margin-bottom: 0.5rem;">📭</div>
+                    No fuel orders placed yet
+                </td>
+            </tr>
+            {% endif %}
+        </tbody>
+    </table>
+</div>
+</div><!-- end tab-inventory -->
+
+<div id="tab-settings" class="tab-content">
+<!-- ── Station Settings ──────────────────────────────────────── -->
+<div class="section-divider" style="margin-top: 3rem;">⚙️ Station Settings</div>
+<div class="glass-card" style="margin-bottom: 2rem;">
+    <form method="POST" action="/admin/update_settings" class="price-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() if csrf_token else '' }}">
+        <div class="form-group">
+            <label>Total Available Pumps</label>
+            <input type="number" min="1" max="50" name="total_pumps" value="{{ total_pumps }}" required style="width: 100%; padding: 0.8rem; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text);">
+        </div>
+        <div class="form-group" style="display: flex; align-items: flex-end;">
+            <button type="submit" class="btn btn-primary" style="height: 48px; margin-top: 1rem;">Save Settings</button>
+        </div>
+    </form>
+</div>
+
+<!-- ── Inventory Visibility Toggle ──────────────────────────── -->
+<div class="glass-card" style="margin-bottom: 2rem;">
+    <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem;">
+        <div>
+            <h3 style="margin: 0 0 0.3rem 0; font-size: 1rem; display: flex; align-items: center; gap: 0.5rem;">
+                👁️ Fuel Inventory Visibility for Users
+            </h3>
+            <p style="margin: 0; font-size: 0.85rem; color: var(--text-sub);">
+                When <strong>ON</strong>, vehicle owners can see the station's fuel stock levels on their dashboard.<br>
+                When <strong>OFF</strong>, fuel stock is hidden from users.
+            </p>
+        </div>
+        <form method="POST" action="/admin/toggle_inventory_visibility" style="margin: 0;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() if csrf_token else '' }}">
+            <button type="submit" class="btn" id="inventoryToggleBtn"
+                style="min-width: 120px; padding: 0.65rem 1.5rem; font-size: 0.95rem; font-weight: 700; border-radius: 50px; border: 2px solid; cursor: pointer; transition: all 0.3s ease;
+                {% if show_inventory_to_users %}
+                    background: linear-gradient(135deg, #10b981, #059669); color: #fff; border-color: #10b981; box-shadow: 0 0 16px rgba(16, 185, 129, 0.35);
+                {% else %}
+                    background: var(--surface-2); color: var(--text-muted); border-color: var(--border); box-shadow: none;
+                {% endif %}">
+                {% if show_inventory_to_users %}
+                    ✅ ON
+                {% else %}
+                    ⛔ OFF
+                {% endif %}
+            </button>
+        </form>
+    </div>
+    <div style="margin-top: 0.75rem; padding: 0.6rem 1rem; border-radius: 8px; font-size: 0.82rem;
+        {% if show_inventory_to_users %}
+            background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.2); color: #10b981;
+        {% else %}
+            background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.2); color: #ef4444;
+        {% endif %}">
+        {% if show_inventory_to_users %}
+            🟢 Users can currently see fuel stock levels (Petrol & Diesel inventory bars).
+        {% else %}
+            🔴 Fuel stock levels are currently hidden from users.
+        {% endif %}
+    </div>
+</div>
+</div><!-- end tab-settings -->
+
+<!-- Chart.js and Data initialization -->
+<script src="{{ url_for('static', filename='chart.min.js') }}"></script>
+<script>
+document.addEventListener("DOMContentLoaded", function() {
+    // 1. Revenue Chart
+    const revData = {{ daily_revenue | tojson }};
+    const revLabels = revData.map(d => d.day).reverse();
+    const revAmounts = revData.map(d => d.revenue).reverse();
+
+    if(document.getElementById('revenueChart')) {
+        new Chart(document.getElementById('revenueChart'), {
+            type: 'bar',
+            data: {
+                labels: revLabels,
+                datasets: [{
+                    label: 'Revenue (₹)',
+                    data: revAmounts,
+                    backgroundColor: 'rgba(139, 92, 246, 0.6)',
+                    borderColor: 'rgb(139, 92, 246)',
+                    borderWidth: 1,
+                    borderRadius: 4
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: false }
+                },
+                scales: {
+                    y: { beginAtZero: true, grid: { color: 'rgba(255,255,255,0.05)' } },
+                    x: { grid: { display: false } }
+                }
+            }
+        });
+    }
+
+    // 2. Fuel Type Pie
+    const ftData = {{ fuel_type_breakdown | tojson }};
+    const ftLabels = ftData.map(d => d.fuel_type + ' - ' + d.fuel_variant);
+    const ftAmounts = ftData.map(d => d.total_liters);
+
+    if(document.getElementById('fuelTypeChart')) {
+        new Chart(document.getElementById('fuelTypeChart'), {
+            type: 'doughnut',
+            data: {
+                labels: ftLabels,
+                datasets: [{
+                    data: ftAmounts,
+                    backgroundColor: [
+                        'rgba(245, 158, 11, 0.7)',
+                        'rgba(6, 182, 212, 0.7)',
+                        'rgba(16, 185, 129, 0.7)'
+                    ],
+                    borderWidth: 0
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { position: 'bottom' } }
+            }
+        });
+    }
+
+    // 3. Status Pie
+    if(document.getElementById('statusChart')) {
+        new Chart(document.getElementById('statusChart'), {
+            type: 'pie',
+            data: {
+                labels: ['Completed', 'Pending', 'Failed', 'Cancelled/Rejected'],
+                datasets: [{
+                    data: [
+                        {{ completed_count }}, 
+                        {{ pending_count }}, 
+                        {{ failed_count }}, 
+                        {{ cancelled_count }}
+                    ],
+                    backgroundColor: [
+                        'rgba(16, 185, 129, 0.7)',  // success
+                        'rgba(245, 158, 11, 0.7)',  // pending
+                        'rgba(239, 68, 68, 0.7)',   // failed
+                        'rgba(148, 163, 184, 0.7)'  // cancelled
+                    ],
+                    borderWidth: 0
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { position: 'bottom' } }
+            }
+        });
+    }
+
+    // 4. Operator Sales Pie
+    const opData = {{ operator_sales | tojson }};
+    const opLabels = opData.map(d => d.operator_name);
+    const opLiters = opData.map(d => d.total_liters);
+
+    if(document.getElementById('operatorSalesChart')) {
+        new Chart(document.getElementById('operatorSalesChart'), {
+            type: 'pie',
+            data: {
+                labels: opLabels,
+                datasets: [{
+                    data: opLiters,
+                    backgroundColor: [
+                        'rgba(139, 92, 246, 0.7)',
+                        'rgba(6, 182, 212, 0.7)',
+                        'rgba(245, 158, 11, 0.7)',
+                        'rgba(16, 185, 129, 0.7)',
+                        'rgba(239, 68, 68, 0.7)',
+                        'rgba(236, 72, 153, 0.7)',
+                        'rgba(59, 130, 246, 0.7)',
+                        'rgba(251, 191, 36, 0.7)'
+                    ],
+                    borderWidth: 0
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { position: 'bottom' } }
+            }
+        });
+    }
+});
+</script>
+{% endblock %}

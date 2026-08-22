@@ -1,0 +1,83 @@
+{% extends "layout.html" %}
+{% block content %}
+
+<div class="page-title">
+    🔋 <span>Wallet <span class="title-accent">Recharge</span></span>
+</div>
+
+<!-- Current Balance -->
+<div class="info-row">
+    <div class="info-chip">
+        <span class="chip-icon">👤</span>
+        <span>Driver: <strong>{{ vehicle.driver_name }}</strong></span>
+    </div>
+    <div class="info-chip">
+        <span class="chip-icon">💳</span>
+        <span>Current Balance: <strong>₹{{ "%.2f"|format(vehicle.wallet_balance) }}</strong></span>
+    </div>
+</div>
+
+<!-- Recharge Form -->
+<div class="glass-card" style="max-width: 440px;">
+    <h3 style="margin-bottom: 1.25rem; display:flex; align-items:center; gap:0.5rem;">
+        💰 Add Money to Wallet
+    </h3>
+    <form method="POST">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="form-group">
+            <label for="amount">Recharge Amount (₹)</label>
+            <input id="amount" type="number" name="amount" placeholder="e.g. 500" min="1" max="50000" step="0.01"
+                required>
+        </div>
+
+        <!-- Quick amount buttons -->
+        <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 1.25rem;">
+            <button type="button" class="btn btn-secondary" onclick="document.getElementById('amount').value=100"
+                style="padding: 0.4rem 0.8rem; font-size:0.82rem;">₹100</button>
+            <button type="button" class="btn btn-secondary" onclick="document.getElementById('amount').value=250"
+                style="padding: 0.4rem 0.8rem; font-size:0.82rem;">₹250</button>
+            <button type="button" class="btn btn-secondary" onclick="document.getElementById('amount').value=500"
+                style="padding: 0.4rem 0.8rem; font-size:0.82rem;">₹500</button>
+            <button type="button" class="btn btn-secondary" onclick="document.getElementById('amount').value=1000"
+                style="padding: 0.4rem 0.8rem; font-size:0.82rem;">₹1,000</button>
+            <button type="button" class="btn btn-secondary" onclick="document.getElementById('amount').value=2000"
+                style="padding: 0.4rem 0.8rem; font-size:0.82rem;">₹2,000</button>
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-block">
+            Recharge Wallet
+        </button>
+    </form>
+</div>
+
+<!-- Recharge History -->
+{% if recharge_history %}
+<div style="margin-top: 2rem; max-width: 560px;">
+    <div class="section-divider">Recent Recharges</div>
+    <div class="table-container">
+        <table>
+            <thead>
+                <tr>
+                    <th>Amount</th>
+                    <th>Date & Time</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for r in recharge_history %}
+                <tr>
+                    <td><strong style="color: var(--success);">+₹{{ "%.2f"|format(r.amount) }}</strong></td>
+                    <td style="font-size: 0.85rem; color: var(--text-sub);">{{ r.created_at[:19] | replace('T', ' ') }}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+
+<div style="margin-top: 1.5rem;">
+    <a href="/dashboard" class="link">← Back to Dashboard</a>
+</div>
+
+{% endblock %}

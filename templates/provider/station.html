@@ -1,0 +1,114 @@
+{% extends "layout.html" %}
+{% block content %}
+
+<div class="page-title">
+    🏪 <span>Station <span class="title-accent">Operator Panel</span></span>
+    <span style="margin-left: auto; font-size: 0.82rem; color: var(--text-muted); font-weight: 500;">👤 {{ operator_name }} — Pump {{ assigned_pump }}</span>
+</div>
+
+{% if qr_data %}
+<div class="qr-modal-overlay" id="qrModalOverlay">
+    <div class="qr-modal">
+        <h3>Insufficient Balance</h3>
+        <p>Vehicle <strong>{{ qr_vehicle }}</strong> needs ₹{{ qr_amount }} via UPI to cover the deficit.</p>
+        <img src="data:image/png;base64,{{ qr_data }}" alt="UPI QR Code">
+        <div class="qr-amount">₹{{ qr_amount }}</div>
+        <p style="margin-top:0.5rem; font-size:0.8rem;">Scan this code to pay</p>
+        <button id="closeQrModal" class="btn btn-secondary" style="width:100%; margin-top:1rem;">Dismiss</button>
+    </div>
+</div>
+{% endif %}
+
+<!-- Live indicator -->
+<div
+    style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 1.5rem; font-size: 0.82rem; color: var(--success);">
+    <span
+        style="width: 8px; height: 8px; border-radius: 50%; background: var(--success); animation: pulse-ring 1.8s infinite; display: inline-block;"></span>
+    Live — Updates in real-time
+</div>
+
+<div class="pump-grid">
+    {% for p in pumps %}
+    <div class="pump-card">
+        <h3>
+            <span
+                style="display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; background: var(--primary-dim); border-radius:6px; font-size:0.9rem;">⛽</span>
+            Pump {{ p }}
+        </h3>
+
+        {% set pump_requests = [] %}
+        {% for r in requests %}
+        {% if r.pump_number == p %}
+        {% set _ = pump_requests.append(r) %}
+        {% endif %}
+        {% endfor %}
+
+        {% if pump_requests|length == 0 %}
+        <div class="empty-state">
+            <div class="empty-icon">💤</div>
+            <div>No pending requests</div>
+            <div style="font-size: 0.78rem; opacity: 0.6;">Waiting for fuel requests…</div>
+        </div>
+        {% else %}
+        <div class="table-container">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Vehicle</th>
+                        <th>Driver</th>
+                        <th>Fuel</th>
+                        <th>Liters</th>
+                        <th>Amount</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for r in pump_requests %}
+                    <tr>
+                        <td><strong style="color:var(--text);">{{ r.vehicle_id }}</strong></td>
+                        <td>{{ r.driver_name }}</td>
+                        <td>
+                            <span style="font-size:0.85rem;">{{ r.fuel_type | capitalize }}</span>
+                            <span style="display:block; font-size:0.74rem; color: var(--text-muted);">{{ r.fuel_variant
+                                | capitalize }}</span>
+                        </td>
+                        <td>{{ "%.2f"|format(r.liters) }}</td>
+                        <td><strong style="color:var(--text);">₹{{ "%.2f"|format(r.amount) }}</strong></td>
+                        <td><span class="badge {{ r.status }}">{{ r.status.upper() }}</span></td>
+                        <td>
+                            {% if r.status|lower == 'pending' %}
+                            <div style="display: flex; gap: 0.4rem;">
+                                <form method="POST" action="/start/{{ token }}/{{ r.id }}" style="margin:0;">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="btn btn-success"
+                                        style="padding: 0.35rem 0.7rem; font-size: 0.78rem;"
+                                        onclick="return confirm('Confirm dispensing ₹{{ r.amount }} for {{ r.vehicle_id }}?');">
+                                        ▶ Dispense
+                                    </button>
+                                </form>
+                                <form method="POST" action="/reject/{{ token }}/{{ r.id }}" style="margin:0;">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="btn btn-danger"
+                                        style="padding: 0.35rem 0.7rem; font-size: 0.78rem;"
+                                        onclick="return confirm('Reject this request from {{ r.vehicle_id }}?');">
+                                        ✕ Reject
+                                    </button>
+                                </form>
+                            </div>
+                            {% else %}
+                            <span style="color: var(--text-muted); font-size: 0.78rem;">—</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+
+    </div>
+    {% endfor %}
+</div>
+
+{% endblock %}

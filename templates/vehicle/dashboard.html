@@ -1,0 +1,289 @@
+{% extends "layout.html" %}
+{% block content %}
+
+<div class="page-title">
+    🚗 <span>Car <span class="title-accent">Dashboard</span></span>
+</div>
+
+{% if qr_data %}
+<div class="qr-modal-overlay" id="qrModalOverlay">
+    <div class="qr-modal">
+        <h3>Insufficient Balance</h3>
+        <p>Wallet balance is too low. Please pay ₹{{ qr_amount }} via UPI.</p>
+        <img src="data:image/png;base64,{{ qr_data }}" alt="UPI QR Code">
+        <div class="qr-amount">₹{{ qr_amount }}</div>
+        <p style="margin-top:0.5rem; font-size:0.8rem;">Scan to complete payment</p>
+        <button id="closeQrModal" class="btn btn-secondary" style="width:100%; margin-top:1rem;">Dismiss</button>
+    </div>
+</div>
+{% endif %}
+
+<!-- Vehicle Info chips -->
+<div class="info-row">
+    <div class="info-chip">
+        <span class="chip-icon">👤</span>
+        <span>Driver: <strong>{{ vehicle.driver_name }}</strong></span>
+    </div>
+    <div class="info-chip">
+        <span class="chip-icon">🚘</span>
+        <span>Vehicle: <strong>{{ vehicle.vehicle_id }}</strong></span>
+    </div>
+    <div class="info-chip">
+        <span class="chip-icon">💳</span>
+        <span>Wallet: <strong data-wallet-balance>₹{{ "%.2f"|format(vehicle.wallet_balance) }}</strong></span>
+    </div>
+    <a href="/recharge" class="info-chip"
+        style="text-decoration:none; border-color: rgba(139, 92, 246, 0.3); cursor:pointer;">
+        <span class="chip-icon">🔋</span>
+        <span style="color: var(--primary); font-weight:600;">Recharge Wallet →</span>
+    </a>
+</div>
+
+<!-- Fuel Prices Reference -->
+<div class="dashboard-grid" style="margin-bottom: 1.5rem; grid-template-columns: repeat(3, 1fr);">
+    <div class="stat-card" style="padding: 1rem 1.25rem;">
+        <div class="stat-label">⛽ Petrol Normal</div>
+        <div class="stat-value" style="font-size: 1.4rem; color: var(--warning);">₹{{ fuel_prices.petrol_normal }}/L
+        </div>
+    </div>
+    <div class="stat-card" style="padding: 1rem 1.25rem;">
+        <div class="stat-label">⛽ Petrol Performance</div>
+        <div class="stat-value" style="font-size: 1.4rem; color: var(--accent);">₹{{ fuel_prices.petrol_performance
+            }}/L</div>
+    </div>
+    <div class="stat-card" style="padding: 1rem 1.25rem;">
+        <div class="stat-label">🛢️ Diesel</div>
+        <div class="stat-value" style="font-size: 1.4rem; color: var(--success);">₹{{ fuel_prices.diesel }}/L</div>
+    </div>
+</div>
+
+<!-- Fuel Stock Indicators (controlled by admin) -->
+{% if show_inventory %}
+<div class="dashboard-grid" style="margin-bottom: 1.5rem; grid-template-columns: repeat(2, 1fr);">
+    <div class="stat-card" style="padding: 0.8rem 1.25rem;">
+        <div class="stat-label">⛽ Petrol Stock</div>
+        {% set pet_stock = fuel_inventory.get('petrol', 0) %}
+        <div style="display:flex; align-items:center; gap:0.75rem;">
+            <div style="flex:1; background: var(--surface-2); border-radius: 8px; height: 14px; overflow: hidden;">
+                {% set pet_pct = (pet_stock / 10000 * 100) if pet_stock > 0 else 0 %}
+                <div style="height:100%; width:{{ pet_pct }}%; background: {{ '#10b981' if pet_pct > 40 else ('#f59e0b' if pet_pct > 15 else '#ef4444') }}; border-radius:8px;"></div>
+            </div>
+            <span style="font-weight:700; font-size:0.95rem; color: var(--text); min-width:70px;">{{ '%.0f' | format(pet_stock) }}L</span>
+        </div>
+    </div>
+    <div class="stat-card" style="padding: 0.8rem 1.25rem;">
+        <div class="stat-label">🛢️ Diesel Stock</div>
+        {% set die_stock = fuel_inventory.get('diesel', 0) %}
+        <div style="display:flex; align-items:center; gap:0.75rem;">
+            <div style="flex:1; background: var(--surface-2); border-radius: 8px; height: 14px; overflow: hidden;">
+                {% set die_pct = (die_stock / 10000 * 100) if die_stock > 0 else 0 %}
+                <div style="height:100%; width:{{ die_pct }}%; background: {{ '#10b981' if die_pct > 40 else ('#f59e0b' if die_pct > 15 else '#ef4444') }}; border-radius:8px;"></div>
+            </div>
+            <span style="font-weight:700; font-size:0.95rem; color: var(--text); min-width:70px;">{{ '%.0f' | format(die_stock) }}L</span>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<!-- Fuel Request Form -->
+<div class="glass-card" style="max-width: 580px;">
+    <h3 style="margin-bottom: 1.5rem; display:flex; align-items:center; gap:0.5rem;">
+        ⛽ New Fuel Request
+    </h3>
+    <form method="POST" id="fuelForm">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="form-group">
+            <label for="pump">Select Pump</label>
+            {% if active_pumps %}
+            <select id="pump" name="pump">
+                {% for p in active_pumps %}
+                <option value="{{ p.assigned_pump }}">Pump {{ p.assigned_pump }} — {{ p.full_name }}</option>
+                {% endfor %}
+            </select>
+            {% else %}
+            <select id="pump" name="pump" disabled>
+                <option>No operators online</option>
+            </select>
+            <span style="font-size: 0.78rem; color: var(--danger); margin-top: 0.25rem; display: block;">No pumps are currently staffed. Please try again later.</span>
+            {% endif %}
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
+            <div class="form-group">
+                <label for="fuel_type">Fuel Type</label>
+                <select id="fuel_type" name="fuel_type" onchange="updatePricePreview()">
+                    <option value="petrol">⛽ Petrol</option>
+                    <option value="diesel">🛢️ Diesel</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="variant">Variant</label>
+                <select id="variant" name="variant" onchange="updatePricePreview()">
+                    <option value="normal">Normal</option>
+                    <option value="performance">Performance</option>
+                </select>
+            </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
+            <div class="form-group">
+                <label for="mode">Mode</label>
+                <select id="mode" name="mode" onchange="updatePricePreview()">
+                    <option value="liters">By Liters</option>
+                    <option value="amount">By Amount (₹)</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="value">Value</label>
+                <input id="value" type="number" step="0.01" name="value" placeholder="Enter value" required min="0.01"
+                    oninput="updatePricePreview()">
+            </div>
+        </div>
+
+        <!-- Live cost preview -->
+        <div id="costPreview"
+            style="background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0.75rem 1rem; margin-bottom: 1rem; display: none;">
+            <div
+                style="display: flex; justify-content: space-between; font-size: 0.88rem; color: var(--text-sub); margin-bottom: 0.3rem;">
+                <span>Price per litre:</span>
+                <span id="pricePerLitre" style="color: var(--text); font-weight: 600;">—</span>
+            </div>
+            <div style="display: flex; justify-content: space-between; font-size: 1rem; font-weight: 700;">
+                <span style="color: var(--primary);">Total Cost:</span>
+                <span id="totalCost" style="color: var(--success);">—</span>
+            </div>
+            <div style="display: flex; justify-content: space-between; font-size: 0.85rem; margin-top: 0.3rem;">
+                <span style="color: var(--text-muted);">Litres:</span>
+                <span id="totalLitres" style="color: var(--text-sub); font-weight: 500;">—</span>
+            </div>
+        </div>
+
+        {% if has_pin %}
+        <div class="form-group">
+            <label for="pin">🔐 Transaction PIN</label>
+            <input id="pin" type="password" name="pin" placeholder="Enter 4-digit PIN" maxlength="4" required>
+        </div>
+        {% endif %}
+
+        <button type="submit" class="btn btn-primary btn-block" style="margin-top: 0.5rem;" {% if not active_pumps %}disabled{% endif %}>
+            Submit Request
+        </button>
+    </form>
+</div>
+
+<!-- Recent Requests -->
+{% if recent_requests %}
+<div style="margin-top: 2rem;">
+    <div class="section-divider">Recent Requests</div>
+    <div class="table-container">
+        <table>
+            <thead>
+                <tr>
+                    <th>Pump</th>
+                    <th>Operator</th>
+                    <th>Fuel</th>
+                    <th>Liters</th>
+                    <th>Amount</th>
+                    <th>Status</th>
+                    <th>Payment</th>
+                    <th>Time</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for r in recent_requests %}
+                <tr>
+                    <td><span
+                            style="display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; background: var(--primary-dim); border-radius:6px; font-size:0.85rem; color: var(--primary);">{{
+                            r.pump_number }}</span></td>
+                    <td><span style="font-size:0.82rem; color:var(--text-sub);">{{ r.operator_name or '—' }}</span></td>
+                    <td>
+                        <span style="font-size:0.88rem;">{{ r.fuel_type | capitalize }}</span>
+                        <span style="display:block; font-size:0.74rem; color: var(--text-muted);">{{ r.fuel_variant |
+                            capitalize }}</span>
+                    </td>
+                    <td>{{ "%.2f"|format(r.liters) }}</td>
+                    <td><strong style="color: var(--text);">₹{{ "%.2f"|format(r.amount) }}</strong></td>
+                    <td><span class="badge {{ r.status }}" data-request-status>{{ r.status.upper() }}</span></td>
+                    <td>
+                        {% if r.payment_source == 'wallet' %}
+                        <span style="color: #a78bfa; font-weight:600; font-size:0.82rem;">💳 Wallet</span>
+                        {% else %}
+                        <span style="color: var(--text-muted); font-size: 0.82rem;">{{ r.payment_source or '—' }}</span>
+                        {% endif %}
+                    </td>
+                    <td><span style="font-size: 0.8rem; color: var(--text-sub);">{{ r.created_at[:16] | replace('T', '
+                            ') }}</span></td>
+                    <td>
+                        {% if r.status == 'pending' %}
+                        <form method="POST" action="/cancel_request/{{ r.id }}"
+                            onsubmit="return confirm('Cancel this fuel request?');" style="display:inline;">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit" class="btn btn-danger"
+                                style="padding: 0.35rem 0.7rem; font-size: 0.78rem;">✕ Cancel</button>
+                        </form>
+                        {% elif r.status == 'completed' %}
+                        <a href="/receipt/{{ r.id }}" class="btn btn-ghost"
+                            style="padding: 0.35rem 0.7rem; font-size: 0.78rem;">🧾 Receipt</a>
+                        {% else %}
+                        <span style="color: var(--text-muted);">—</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <div style="text-align: center; margin-top: 1rem;">
+        <a href="/history" class="link">View Full Transaction History →</a>
+    </div>
+</div>
+{% endif %}
+
+<script>
+    const PRICES = {{ fuel_prices | tojson }};
+
+    function updatePricePreview() {
+        const fuelType = document.getElementById("fuel_type").value;
+        const variantEl = document.getElementById("variant");
+        const mode = document.getElementById("mode").value;
+        const value = parseFloat(document.getElementById("value").value) || 0;
+
+        // Diesel has no variant — disable the dropdown
+        if (fuelType === "diesel") {
+            variantEl.value = "normal";
+            variantEl.disabled = true;
+            variantEl.style.opacity = "0.5";
+        } else {
+            variantEl.disabled = false;
+            variantEl.style.opacity = "1";
+        }
+
+        const variant = variantEl.value;
+        const key = fuelType === "petrol" ? `${fuelType}_${variant}` : "diesel";
+        const price = PRICES[key] || 0;
+
+        const preview = document.getElementById("costPreview");
+        if (value > 0 && price > 0) {
+            preview.style.display = "block";
+            document.getElementById("pricePerLitre").textContent = `₹${price}/L`;
+
+            if (mode === "liters") {
+                const cost = value * price;
+                document.getElementById("totalCost").textContent = `₹${cost.toFixed(2)}`;
+                document.getElementById("totalLitres").textContent = `${value.toFixed(2)} L`;
+            } else {
+                const litres = value / price;
+                document.getElementById("totalCost").textContent = `₹${value.toFixed(2)}`;
+                document.getElementById("totalLitres").textContent = `${litres.toFixed(2)} L`;
+            }
+        } else {
+            preview.style.display = "none";
+        }
+    }
+
+    // Initialize on load
+    updatePricePreview();
+</script>
+
+{% endblock %}

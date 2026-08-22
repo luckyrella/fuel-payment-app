@@ -1,0 +1,33 @@
+{% extends "layout.html" %}
+{% block content %}
+
+<div class="auth-card">
+    <div class="card-icon">🔑</div>
+    <h2 style="text-align:center; margin-bottom: 0.25rem;">Vehicle Login</h2>
+    <p style="text-align:center; color: var(--text-muted); font-size: 0.875rem; margin-bottom: 1.75rem;">Sign in with
+        your vehicle number to access your dashboard</p>
+
+    <form method="POST">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="form-group">
+            <label for="vehicle_id">Vehicle Number</label>
+            <input id="vehicle_id" type="text" name="vehicle_id" placeholder="e.g. MH12AB1234" required
+                autocomplete="off" style="text-transform: uppercase;">
+        </div>
+        <div class="form-group">
+            <label for="password">Password</label>
+            <input id="password" type="password" name="password" placeholder="Enter password">
+            <small style="color: var(--text-muted); font-size: 0.78rem; margin-top: 0.25rem; display: block;">
+                Leave blank if your account was created before password was required.
+            </small>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block" style="margin-top: 0.5rem;">Login</button>
+    </form>
+
+    <div style="text-align:center; margin-top: 1.25rem;">
+        <span style="color: var(--text-muted); font-size: 0.85rem;">Don't have an account? </span>
+        <a href="/register" class="link">Register here</a>
+    </div>
+</div>
+
+{% endblock %}

@@ -1,0 +1,16 @@
+{% extends "layout.html" %}
+{% block content %}
+
+<div style="text-align: center; padding: 6rem 1rem 4rem;">
+    <div
+        style="font-size: 5rem; margin-bottom: 1.5rem; animation: float 3s ease-in-out infinite; display: inline-block;">
+        {% if code == 404 %}🔍{% else %}⚠️{% endif %}
+    </div>
+    <h1 style="font-size: 4rem; font-weight: 800; color: var(--primary); margin-bottom: 0.5rem;">{{ code }}</h1>
+    <p style="color: var(--text-sub); font-size: 1.1rem; max-width: 400px; margin: 0 auto 2rem; line-height: 1.65;">
+        {{ message }}
+    </p>
+    <a href="/" class="btn btn-primary">← Go Home</a>
+</div>
+
+{% endblock %}

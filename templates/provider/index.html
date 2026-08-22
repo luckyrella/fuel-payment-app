@@ -1,0 +1,43 @@
+{% extends "layout.html" %}
+{% block content %}
+
+<div style="text-align: center; padding: 4rem 1rem 3rem;">
+    <div style="font-size: 4rem; margin-bottom: 1rem; animation: float 3s ease-in-out infinite; display: inline-block;">
+        🏪</div>
+    <h1
+        style="font-size: 2.6rem; font-weight: 800; color: var(--text); letter-spacing: -0.04em; margin-bottom: 0.75rem;">
+        Provider <span style="color: var(--accent);">Portal</span>
+    </h1>
+    <p style="color: var(--text-sub); font-size: 1rem; max-width: 420px; margin: 0 auto 2.5rem; line-height: 1.65;">
+        Station operators and administrators — manage pumps, process requests, and monitor transactions.
+    </p>
+
+    <div style="display: flex; justify-content: center; flex-wrap: wrap; gap: 1rem;">
+        <a href="/operator_login" class="btn btn-primary">🏪 Operator Login</a>
+        <a href="/admin" class="btn btn-secondary">🔐 Admin Panel</a>
+    </div>
+</div>
+
+<div class="dashboard-grid" style="margin-top: 1.5rem;">
+    <div class="stat-card">
+        <span class="stat-icon">🏪</span>
+        <div class="stat-label">Station Operator</div>
+        <div class="stat-value" style="font-size: 1.3rem; color: var(--accent);">Manage Pumps</div>
+        <div class="stat-sub">View incoming fuel requests, approve, and start dispensing.</div>
+        <div style="display:flex; gap:0.75rem; margin-top: 1rem;">
+            <a href="/operator_login" class="btn btn-ghost"
+                style="padding: 0.4rem 0; font-size: 0.82rem; color: var(--accent);">Login →</a>
+        </div>
+    </div>
+    <div class="stat-card">
+        <span class="stat-icon">🔐</span>
+        <div class="stat-label">Administrator</div>
+        <div class="stat-value" style="font-size: 1.3rem; color: var(--primary);">Full Overview</div>
+        <div class="stat-sub">View all transactions, payment sources, and system analytics.</div>
+        <div style="display:flex; gap:0.75rem; margin-top: 1rem;">
+            <a href="/admin" class="btn btn-ghost" style="padding: 0.4rem 0; font-size: 0.82rem;">Open →</a>
+        </div>
+    </div>
+</div>
+
+{% endblock %}

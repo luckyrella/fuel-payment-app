@@ -1,0 +1,120 @@
+{% extends "layout.html" %}
+{% block content %}
+
+<div class="page-title">
+    📜 <span>Transaction <span class="title-accent">History</span></span>
+</div>
+
+<!-- Stats Overview -->
+<div class="dashboard-grid" style="margin-bottom: 1.5rem; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));">
+    <div class="stat-card" style="padding: 1rem 1.25rem;">
+        <span class="stat-icon">📋</span>
+        <div class="stat-label">Total Requests</div>
+        <div class="stat-value" style="font-size: 1.6rem;">{{ stats.total }}</div>
+    </div>
+    <div class="stat-card" style="padding: 1rem 1.25rem;">
+        <span class="stat-icon">✅</span>
+        <div class="stat-label">Completed</div>
+        <div class="stat-value" style="font-size: 1.6rem; color: var(--success);">{{ stats.completed }}</div>
+    </div>
+    <div class="stat-card" style="padding: 1rem 1.25rem;">
+        <span class="stat-icon">⛽</span>
+        <div class="stat-label">Total Fuel</div>
+        <div class="stat-value" style="font-size: 1.4rem; color: var(--accent);">{{ "%.1f"|format(stats.total_liters) }}
+            L</div>
+    </div>
+    <div class="stat-card" style="padding: 1rem 1.25rem;">
+        <span class="stat-icon">💰</span>
+        <div class="stat-label">Total Spent</div>
+        <div class="stat-value" style="font-size: 1.4rem; color: var(--warning);">₹{{
+            "%.2f"|format(stats.total_spent) }}</div>
+    </div>
+</div>
+
+<!-- Filter Tabs -->
+<div style="display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 1.5rem;">
+    {% set filters = [('all', '📋 All'), ('pending', '⏳ Pending'), ('completed', '✅ Completed'), ('failed', '❌ Failed'),
+    ('cancelled', '🚫 Cancelled'), ('rejected', '🚫 Rejected'), ('expired', '⏰ Expired')] %}
+    {% for val, label in filters %}
+    <a href="/history?status={{ val }}" class="btn {{ 'btn-primary' if current_filter == val else 'btn-secondary' }}"
+        style="padding: 0.4rem 0.9rem; font-size: 0.82rem;">
+        {{ label }}
+    </a>
+    {% endfor %}
+</div>
+
+<!-- Transactions Table -->
+<div class="table-container">
+    <table>
+        <thead>
+            <tr>
+                <th>#</th>
+                <th>Pump</th>
+                <th>Operator</th>
+                <th>Fuel</th>
+                <th>Liters</th>
+                <th>Amount</th>
+                <th>Status</th>
+                <th>Payment</th>
+                <th>Date</th>
+                <th>Action</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for t in transactions %}
+            <tr>
+                <td style="color: var(--text-muted); font-size: 0.82rem;">{{ t.id }}</td>
+                <td>
+                    <span
+                        style="display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; background: var(--primary-dim); border-radius:6px; font-size:0.8rem; color: var(--primary);">{{
+                        t.pump_number }}</span>
+                </td>
+                <td>
+                    <span style="font-size: 0.85rem; color: var(--text-sub);">{{ t.operator_name or '—' }}</span>
+                </td>
+                <td>
+                    <span style="font-size: 0.88rem;">{{ t.fuel_type | capitalize }}</span>
+                    <span style="display:block; font-size:0.74rem; color: var(--text-muted);">{{ t.fuel_variant |
+                        capitalize }}</span>
+                </td>
+                <td>{{ "%.2f"|format(t.liters) }}</td>
+                <td><strong style="color: var(--text);">₹{{ "%.2f"|format(t.amount) }}</strong></td>
+                <td><span class="badge {{ t.status }}">{{ t.status.upper() }}</span></td>
+                <td>
+                    {% if t.payment_source == 'wallet' %}
+                    <span style="color: #a78bfa; font-weight:600; font-size:0.82rem;">💳 Wallet</span>
+                    {% else %}
+                    <span style="color: var(--text-muted); font-size: 0.82rem;">{{ t.payment_source or '—' }}</span>
+                    {% endif %}
+                </td>
+                <td>
+                    <span style="font-size: 0.8rem; color: var(--text-sub);">{{ t.created_at[:16] | replace('T', ' ')
+                        }}</span>
+                </td>
+                <td>
+                    {% if t.status == 'completed' %}
+                    <a href="/receipt/{{ t.id }}" class="btn btn-ghost"
+                        style="padding: 0.3rem 0.6rem; font-size: 0.78rem;">🧾 Receipt</a>
+                    {% else %}
+                    <span style="color: var(--text-muted);">—</span>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+            {% if not transactions %}
+            <tr>
+                <td colspan="10" style="text-align:center; padding: 3rem; color: var(--text-muted);">
+                    <div style="font-size: 2rem; margin-bottom: 0.5rem;">📭</div>
+                    No transactions found
+                </td>
+            </tr>
+            {% endif %}
+        </tbody>
+    </table>
+</div>
+
+<div style="margin-top: 1.5rem;">
+    <a href="/dashboard" class="link">← Back to Dashboard</a>
+</div>
+
+{% endblock %}

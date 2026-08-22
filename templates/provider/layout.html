@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>⛽ Fuel Pay — Provider Portal</title>
+    <meta name="description" content="Manage fuel station operations, process requests, and view analytics.">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+
+    <nav class="navbar">
+        <a class="nav-brand" href="/">Fuel Pay <span
+                style="font-size:0.7rem; color: var(--accent); font-weight:500; margin-left:0.3rem; text-transform:uppercase; letter-spacing:0.08em;">Provider</span></a>
+        <button class="hamburger" id="hamburger" aria-label="Toggle menu">
+            <span></span>
+            <span></span>
+            <span></span>
+        </button>
+        <div class="nav-links" id="navLinks">
+            {% if not session.get("role") and not token is defined %}
+            <a href="/operator_login">Operator Login</a>
+            <a href="/admin_login">Admin Login</a>
+            {% endif %}
+            {% if token is defined and token %}
+            <a href="/station/{{ token }}">Station Panel</a>
+            <form method="POST" action="/operator_logout/{{ token }}" style="display:inline; margin:0;"><button type="submit" style="background:none; border:none; color:inherit; cursor:pointer; font:inherit; padding:0;">Logout</button></form>
+            {% endif %}
+            {% if session.get("role") == "admin" %}
+            <a href="/admin">Admin Panel</a>
+            <form method="POST" action="/logout" style="display:inline; margin:0;"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit" style="background:none; border:none; color:inherit; cursor:pointer; font:inherit; padding:0;">Logout</button></form>
+            {% endif %}
+        </div>
+    </nav>
+
+    <div class="container">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+        <div class="flash-messages">
+            {% for category, message in messages %}
+            <div class="alert {{ category }}">
+                <span class="alert-icon">
+                    {% if category == 'success' %}✅{% elif category == 'error' %}❌{% elif category == 'info' %}ℹ️{% else
+                    %}ℹ️{% endif %}
+                </span>
+                {{ message }}
+            </div>
+            {% endfor %}
+        </div>
+        {% endif %}
+        {% endwith %}
+
+        {% block content %}{% endblock %}
+    </div>
+
+    <!-- Toast Notification Container -->
+    <div id="toast-container" class="toast-container"></div>
+
+    <script src="{{ url_for('static', filename='script.js') }}"></script>
+
+    {% if token is defined and token %}
+    <script src="{{ url_for('static', filename='socket.io.min.js') }}"></script>
+    <script>
+        (function () {
+            const socket = io("/provider", { transports: ["websocket", "polling"] });
+            const stationToken = "{{ token }}";
+
+            socket.on("connected", function (data) {
+                console.log("🔌 Provider WS:", data.msg);
+            });
+
+            socket.on("new_request", function (data) {
+                showToast(
+                    `🚗 New fuel request from ${data.vehicle_id} — Pump ${data.pump}, ₹${parseFloat(data.amount).toFixed(2)}`,
+                    "info"
+                );
+                playNotificationSound();
+                refreshStationData();
+            });
+
+            socket.on("request_cancelled", function (data) {
+                showToast(
+                    `🚫 Request cancelled by ${data.vehicle_id} — Pump ${data.pump}`,
+                    "warning"
+                );
+                refreshStationData();
+            });
+
+            socket.on("status_update", function (data) {
+                refreshStationData();
+            });
+
+            function refreshStationData() {
+                fetch("/station/" + stationToken)
+                    .then(r => r.text())
+                    .then(html => {
+                        const parser = new DOMParser();
+                        const doc = parser.parseFromString(html, "text/html");
+                        const newContent = doc.querySelector(".container");
+                        const currentContent = document.querySelector(".container");
+                        if (newContent && currentContent) {
+                            const flashes = currentContent.querySelector(".flash-messages");
+                            currentContent.innerHTML = newContent.innerHTML;
+                            if (flashes) {
+                                currentContent.insertBefore(flashes, currentContent.firstChild);
+                            }
+                        }
+                    })
+                    .catch(() => { });
+            }
+
+            setInterval(refreshStationData, 10000);
+        })();
+    </script>
+    {% endif %}
+
+    {% if session.get("role") == "admin" %}
+    <script>
+        // Auto-refresh admin stats every 15 seconds
+        setInterval(function () {
+            fetch("/api/admin/stats")
+                .then(r => r.json())
+                .then(data => {
+                    // Update stat values if elements exist
+                    const statEls = document.querySelectorAll("[data-stat]");
+                    statEls.forEach(el => {
+                        const key = el.dataset.stat;
+                        if (key === "fuel_revenue") el.textContent = "₹" + parseFloat(data.fuel.total_fuel_revenue).toFixed(2);
+                        if (key === "total_liters") el.textContent = parseFloat(data.fuel.total_liters).toFixed(2) + " L";
+                        if (key === "recharge_total") el.textContent = "₹" + parseFloat(data.recharges.total_recharge_amount).toFixed(2);
+                    });
+                })
+                .catch(() => { });
+        }, 15000);
+    </script>
+    {% endif %}
+
+</body>
+
+</html>

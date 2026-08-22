@@ -1,0 +1,149 @@
+{% extends "layout.html" %}
+{% block content %}
+
+<div class="auth-card" style="max-width: 480px;">
+    <div class="card-icon">📝</div>
+    <h2 style="text-align:center; margin-bottom: 0.25rem;">Register Vehicle</h2>
+    <p style="text-align:center; color: var(--text-muted); font-size: 0.875rem; margin-bottom: 1.75rem;">Create a new
+        vehicle account to start fuelling</p>
+
+    <form method="POST" id="registerForm">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="form-group">
+            <label for="vehicle_id">Vehicle Number</label>
+            <input id="vehicle_id" type="text" name="vehicle_id" placeholder="e.g. MH12AB1234" required
+                autocomplete="off" style="text-transform: uppercase;"
+                pattern="[A-Za-z]{2}[0-9]{2}[A-Za-z]{1,3}[0-9]{4}"
+                title="Enter a valid Indian plate: e.g. MH12AB1234 (State + RTO + Series + Number)">
+            <small id="plateError" style="color: #ff5252; display: none; margin-top: 0.25rem;">
+                Enter a valid Indian plate format: <strong>XX00X(X)(X)0000</strong> — e.g. MH12AB1234, DL01C1234, TS09ABC1234
+            </small>
+            <small style="color: var(--text-muted); font-size: 0.72rem; margin-top: 0.2rem; display: block;">
+                Format: StateCode (2 letters) + RTO (2 digits) + Series (1–3 letters) + Number (4 digits)
+            </small>
+        </div>
+        <div class="form-group">
+            <label for="driver_name">Driver Name</label>
+            <input id="driver_name" type="text" name="driver_name" placeholder="Full name" required>
+        </div>
+        <div class="form-group">
+            <label for="phone">Phone Number</label>
+            <input id="phone" type="tel" name="phone" placeholder="10-digit mobile number" maxlength="10"
+                pattern="[0-9]{10}">
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
+            <div class="form-group">
+                <label for="password">Password</label>
+                <input id="password" type="password" name="password" placeholder="Min 6 characters" required
+                    minlength="6">
+            </div>
+            <div class="form-group">
+                <label for="confirm_password">Confirm Password</label>
+                <input id="confirm_password" type="password" name="confirm_password" placeholder="Re-enter password"
+                    required minlength="6">
+            </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
+            <div class="form-group">
+                <label for="pin">Transaction PIN (4 digits)</label>
+                <input id="pin" type="password" name="pin" placeholder="e.g. 1234" maxlength="4" pattern="[0-9]{4}">
+                <small style="color: var(--text-muted); font-size: 0.75rem;">Optional — confirms fuel requests</small>
+            </div>
+            <div class="form-group">
+                <label for="wallet">Initial Wallet (₹)</label>
+                <input id="wallet" type="number" name="wallet" placeholder="e.g. 500" min="0" step="0.01" value="0"
+                    required>
+            </div>
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-block" style="margin-top: 0.5rem;">Create Account</button>
+    </form>
+
+    <div style="text-align:center; margin-top: 1.25rem;">
+        <span style="color: var(--text-muted); font-size: 0.85rem;">Already registered? </span>
+        <a href="/login" class="link">Login here</a>
+    </div>
+</div>
+
+<script>
+    (function () {
+        const VALID_STATES = new Set([
+            "AN", "AP", "AR", "AS", "BR", "CG", "CH", "DD", "DL", "GA", "GJ", "HP", "HR",
+            "JH", "JK", "KA", "KL", "LA", "LD", "MH", "ML", "MN", "MP", "MZ", "NL", "OD",
+            "PB", "PY", "RJ", "SK", "TN", "TR", "TS", "UK", "UP", "WB"
+        ]);
+
+        // Strict Indian plate regex: XX00X(X)(X)0000
+        // 2 state letters + 2 RTO digits + 1-3 series letters + 4 number digits
+        const PLATE_REGEX = /^[A-Z]{2}[0-9]{2}[A-Z]{1,3}[0-9]{4}$/;
+
+        const form = document.getElementById("registerForm");
+        const input = document.getElementById("vehicle_id");
+        const errMsg = document.getElementById("plateError");
+        const pw = document.getElementById("password");
+        const cpw = document.getElementById("confirm_password");
+
+        function validatePlate(val) {
+            if (val.length < 2) return { valid: false, msg: "" }; // still typing
+
+            const state = val.substring(0, 2);
+            if (!VALID_STATES.has(state)) {
+                return { valid: false, msg: "Invalid state code '" + state + "'. Must be a valid Indian state/UT code." };
+            }
+            if (val.length >= 4 && !PLATE_REGEX.test(val)) {
+                return { valid: false, msg: "Invalid format. Use: XX00X(X)(X)0000 — e.g. MH12AB1234, DL01C1234, TS09ABC1234" };
+            }
+            if (val.length < 8) {
+                return { valid: false, msg: "Plate number too short. Minimum 8 characters (e.g. DL01C1234)." };
+            }
+            return { valid: true, msg: "" };
+        }
+
+        input.addEventListener("input", function () {
+            const val = input.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+            input.value = val;
+            if (val.length < 2) {
+                errMsg.style.display = "none";
+                input.style.borderColor = "";
+                return;
+            }
+            const result = validatePlate(val);
+            if (!result.valid && result.msg) {
+                errMsg.innerHTML = result.msg;
+                errMsg.style.display = "block";
+                input.style.borderColor = "#ff5252";
+            } else if (result.valid) {
+                errMsg.style.display = "none";
+                input.style.borderColor = "#10b981";
+            } else {
+                errMsg.style.display = "none";
+                input.style.borderColor = "";
+            }
+        });
+
+        form.addEventListener("submit", function (e) {
+            const val = input.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+            input.value = val;
+
+            const result = validatePlate(val);
+            if (!result.valid) {
+                e.preventDefault();
+                errMsg.innerHTML = result.msg || "Please enter a valid Indian vehicle number plate.";
+                errMsg.style.display = "block";
+                input.style.borderColor = "#ff5252";
+                input.focus();
+                return;
+            }
+            if (pw.value !== cpw.value) {
+                e.preventDefault();
+                cpw.style.borderColor = "#ff5252";
+                showToast("Passwords do not match!", "error");
+                cpw.focus();
+            }
+        });
+    })();
+</script>
+
+{% endblock %}
