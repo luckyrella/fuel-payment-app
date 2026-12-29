@@ -13,6 +13,16 @@ env/
 
 # Database
 *.db
+*.db-wal
+*.db-shm
+
+# Test & coverage caches
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local TLS certs
+nginx/certs/
 
 # IDE
 .vscode/

@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 620" width="1100" height="620" font-family="Segoe UI, Inter, Arial, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="100%" stop-color="#eef2ff"/>
+    </linearGradient>
+    <linearGradient id="purpleGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6366f1"/>
+      <stop offset="100%" stop-color="#7c3aed"/>
+    </linearGradient>
+    <linearGradient id="tealGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0891b2"/>
+      <stop offset="100%" stop-color="#0d9488"/>
+    </linearGradient>
+    <linearGradient id="pgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1d4ed8"/>
+      <stop offset="100%" stop-color="#1e3a8a"/>
+    </linearGradient>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="115%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#0f172a" flood-opacity="0.08"/>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrowPurple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6366f1"/>
+    </marker>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1100" height="620" fill="url(#bg)"/>
+  <text x="550" y="42" text-anchor="middle" font-size="24" font-weight="700" fill="#0f172a">FuelPay — Production System Architecture</text>
+  <text x="550" y="66" text-anchor="middle" font-size="13" fill="#64748b">Dockerized Flask + Socket.IO Services • Atomic Wallet Ledger • PostgreSQL 16</text>
+
+  <!-- Docker Compose Boundary -->
+  <rect x="260" y="100" width="800" height="475" rx="18" fill="none" stroke="#94a3b8" stroke-width="2" stroke-dasharray="8 6"/>
+  <text x="280" y="124" font-size="12" font-weight="600" fill="#475569">DOCKER COMPOSE / CLOUD RUNTIME (PRIVATE NETWORK)</text>
+
+  <!-- Clients -->
+  <g filter="url(#shadow)">
+    <rect x="35" y="170" width="180" height="90" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+    <text x="125" y="205" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">Drivers / Vehicles</text>
+    <text x="125" y="226" text-anchor="middle" font-size="11.5" fill="#64748b">Register • Recharge • Request</text>
+    <text x="125" y="244" text-anchor="middle" font-size="11" fill="#6366f1">Browser + WebSocket (/vehicle)</text>
+  </g>
+
+  <g filter="url(#shadow)">
+    <rect x="35" y="340" width="180" height="90" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+    <text x="125" y="375" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">Operators &amp; Admin</text>
+    <text x="125" y="396" text-anchor="middle" font-size="11.5" fill="#64748b">Dispense • Inventory • Analytics</text>
+    <text x="125" y="414" text-anchor="middle" font-size="11" fill="#0891b2">Browser + WebSocket (/provider)</text>
+  </g>
+
+  <!-- Nginx Reverse Proxy -->
+  <g filter="url(#shadow)">
+    <rect x="290" y="235" width="145" height="145" rx="14" fill="#0f172a"/>
+    <text x="362" y="280" text-anchor="middle" font-size="15" font-weight="700" fill="#ffffff">Nginx</text>
+    <text x="362" y="300" text-anchor="middle" font-size="11.5" fill="#cbd5e1">Reverse Proxy</text>
+    <text x="362" y="320" text-anchor="middle" font-size="10.5" fill="#94a3b8">TLS / HTTPS • ProxyFix</text>
+    <text x="362" y="338" text-anchor="middle" font-size="10.5" fill="#94a3b8">WS Upgrade Headers</text>
+    <text x="362" y="356" text-anchor="middle" font-size="10.5" fill="#38bdf8">:80 / :443</text>
+  </g>
+
+  <!-- Vehicle Portal -->
+  <g filter="url(#shadow)">
+    <rect x="495" y="150" width="235" height="140" rx="14" fill="url(#purpleGrad)"/>
+    <text x="612" y="182" text-anchor="middle" font-size="15" font-weight="700" fill="#ffffff">Vehicle Portal (:5000)</text>
+    <text x="612" y="203" text-anchor="middle" font-size="11" fill="#e0e7ff">vehicle_app.py • Gunicorn (gthread)</text>
+    <rect x="515" y="218" width="195" height="54" rx="8" fill="#ffffff" fill-opacity="0.16"/>
+    <text x="612" y="238" text-anchor="middle" font-size="10.5" fill="#ffffff">CSRF • Talisman • Rate Limit</text>
+    <text x="612" y="255" text-anchor="middle" font-size="10.5" fill="#ffffff">/healthz • /readyz • /api/notify</text>
+  </g>
+
+  <!-- Provider Portal -->
+  <g filter="url(#shadow)">
+    <rect x="495" y="325" width="235" height="140" rx="14" fill="url(#tealGrad)"/>
+    <text x="612" y="357" text-anchor="middle" font-size="15" font-weight="700" fill="#ffffff">Provider Portal (:5001)</text>
+    <text x="612" y="378" text-anchor="middle" font-size="11" fill="#ccfbf1">provider_app.py • Gunicorn (gthread)</text>
+    <rect x="515" y="393" width="195" height="54" rx="8" fill="#ffffff" fill-opacity="0.16"/>
+    <text x="612" y="413" text-anchor="middle" font-size="10.5" fill="#ffffff">Pump Ownership • DB Admin Auth</text>
+    <text x="612" y="430" text-anchor="middle" font-size="10.5" fill="#ffffff">/api/admin/wallet_integrity</text>
+  </g>
+
+  <!-- Shared Transaction Service -->
+  <g filter="url(#shadow)">
+    <rect x="495" y="492" width="235" height="62" rx="12" fill="#ffffff" stroke="#6366f1" stroke-width="1.5"/>
+    <text x="612" y="518" text-anchor="middle" font-size="13" font-weight="700" fill="#312e81">wallet_service.py + db.py</text>
+    <text x="612" y="537" text-anchor="middle" font-size="10.5" fill="#475569">Decimal Math • Idempotency • FOR UPDATE</text>
+  </g>
+
+  <!-- PostgreSQL -->
+  <g filter="url(#shadow)">
+    <rect x="800" y="185" width="230" height="245" rx="14" fill="url(#pgGrad)"/>
+    <text x="915" y="218" text-anchor="middle" font-size="16" font-weight="700" fill="#ffffff">PostgreSQL 16</text>
+    <text x="915" y="238" text-anchor="middle" font-size="11" fill="#bfdbfe">psycopg3 Pool • NUMERIC(12,2)</text>
+    <rect x="820" y="255" width="190" height="154" rx="10" fill="#ffffff" fill-opacity="0.12"/>
+    <text x="915" y="278" text-anchor="middle" font-size="11" font-weight="600" fill="#ffffff">Core Tables &amp; Constraints</text>
+    <text x="915" y="298" text-anchor="middle" font-size="10.5" fill="#dbeafe">vehicles (balance &gt;= 0)</text>
+    <text x="915" y="316" text-anchor="middle" font-size="10.5" fill="#dbeafe">wallet_transactions (ledger)</text>
+    <text x="915" y="334" text-anchor="middle" font-size="10.5" fill="#dbeafe">fuel_requests • recharges</text>
+    <text x="915" y="352" text-anchor="middle" font-size="10.5" fill="#dbeafe">fuel_inventory (stock &gt;= 0)</text>
+    <text x="915" y="370" text-anchor="middle" font-size="10.5" fill="#dbeafe">fuel_orders • fuel_prices</text>
+    <text x="915" y="388" text-anchor="middle" font-size="10.5" fill="#dbeafe">operators • admins • settings</text>
+  </g>
+
+  <!-- Persistent Volume -->
+  <g filter="url(#shadow)">
+    <rect x="835" y="468" width="160" height="60" rx="10" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+    <text x="915" y="495" text-anchor="middle" font-size="12.5" font-weight="700" fill="#1e3a8a">pgdata Volume</text>
+    <text x="915" y="513" text-anchor="middle" font-size="10.5" fill="#64748b">Persistent Storage</text>
+  </g>
+
+  <!-- Arrows -->
+  <line x1="215" y1="215" x2="290" y2="275" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="215" y1="385" x2="290" y2="340" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="435" y1="280" x2="495" y2="225" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="435" y1="335" x2="495" y2="388" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Inter-service notify -->
+  <line x1="612" y1="290" x2="612" y2="325" stroke="#6366f1" stroke-width="2" marker-start="url(#arrowPurple)" marker-end="url(#arrowPurple)"/>
+  <rect x="622" y="297" width="96" height="20" rx="4" fill="#eef2ff" stroke="#c7d2fe"/>
+  <text x="670" y="311" text-anchor="middle" font-size="9.5" font-weight="600" fill="#4338ca">X-Notify-Secret</text>
+
+  <!-- Service to DB -->
+  <line x1="730" y1="225" x2="800" y2="265" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="730" y1="388" x2="800" y2="345" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="915" y1="430" x2="915" y2="468" stroke="#1d4ed8" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Service to shared layer -->
+  <line x1="612" y1="465" x2="612" y2="492" stroke="#6366f1" stroke-width="1.5" stroke-dasharray="4 3"/>
+
+  <!-- Footer -->
+  <text x="550" y="600" text-anchor="middle" font-size="11" fill="#64748b">CI: GitHub Actions (SQLite + PostgreSQL 16 + Docker Build)  •  Deploy: Docker Compose + Nginx  |  Render Blueprint (render.yaml)</text>
+</svg>

@@ -1,61 +1,130 @@
-from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify, Response
-from flask_socketio import SocketIO, emit
-from werkzeug.security import generate_password_hash, check_password_hash
-from datetime import datetime, timedelta
-from dotenv import load_dotenv
-import os
-import io
+"""Provider Portal — Operator & Admin Flask + SocketIO web app backed by PostgreSQL."""
 import csv
+from datetime import datetime, timedelta
+import io
+import logging
+import os
 import uuid
-from config import FUEL_PRICES, get_total_pumps, get_db, init_db, REQUEST_TIMEOUT_MINUTES, MAX_LOGIN_ATTEMPTS, LOCKOUT_MINUTES, get_show_inventory
-import requests as http_requests
-from flask_wtf.csrf import CSRFProtect
-from flask_talisman import Talisman
-from utils import sanitize, log_notification, generate_qr_base64, expire_old_requests, get_fuel_prices, check_rate_limit, clear_rate_limit, verify_notify_secret
 
-# Load .env
-load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+from flask import Flask, Response, flash, jsonify, redirect, render_template, request, session, url_for
+from flask_socketio import SocketIO, emit
+from flask_talisman import Talisman
+from flask_wtf.csrf import CSRFProtect
+import requests as http_requests
+from werkzeug.middleware.proxy_fix import ProxyFix
+from werkzeug.security import check_password_hash, generate_password_hash
+
+from config import (
+    ADMIN_PASSWORD,
+    ADMIN_USERNAME,
+    CORS_ALLOWED_ORIGINS,
+    FORCE_HTTPS,
+    IS_PRODUCTION,
+    LOCKOUT_MINUTES,
+    MAX_LOGIN_ATTEMPTS,
+    NOTIFY_SECRET,
+    PROVIDER_SECRET_KEY,
+    SESSION_COOKIE_SECURE,
+    TRUST_PROXY,
+    VEHICLE_APP_URL,
+    _load_fuel_prices,
+    check_db_health,
+    db_transaction,
+    get_db,
+    get_show_inventory,
+    get_total_pumps,
+    init_db,
+    validate_production_config,
+)
+from utils import (
+    check_rate_limit,
+    clear_rate_limit,
+    expire_old_requests,
+    log_notification,
+    normalize_json,
+    sanitize,
+    verify_notify_secret,
+)
+from wallet_service import (
+    InvalidStateError,
+    PumpOwnershipError,
+    ResourceNotFoundError,
+    deliver_fuel_order,
+    dispense_fuel_request,
+    reconcile_all_wallets,
+    reject_fuel_request,
+    to_decimal,
+)
+
+logger = logging.getLogger("fuelpay.provider")
+
+validate_production_config("provider")
 
 app = Flask(__name__, template_folder="templates/provider")
+if TRUST_PROXY:
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
+
 csrf = CSRFProtect(app)
 
-# ── Hardcoded Admin Credentials ────────────────────────────────
-ADMIN_USERNAME = "admin1"
-ADMIN_PASSWORD = "admin1"
-
 # ── Security Configuration ─────────────────────────────────────
-app.secret_key = os.environ.get("PROVIDER_SECRET_KEY", "provider_secret_key_2026_!@#")
-NOTIFY_SECRET = os.environ.get("NOTIFY_SECRET", "notify_shared_secret_2026")
+app.secret_key = PROVIDER_SECRET_KEY
 
 app.config.update(
     SESSION_COOKIE_NAME="provider_session",
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=SESSION_COOKIE_SECURE,
     PERMANENT_SESSION_LIFETIME=timedelta(hours=2),
 )
 
-# ── Security Headers ──────────────────────────────────────────
-Talisman(app,
-         force_https=False,
-         content_security_policy=None,
-         session_cookie_secure=False)
+Talisman(
+    app,
+    force_https=FORCE_HTTPS,
+    content_security_policy=None,
+    session_cookie_secure=SESSION_COOKIE_SECURE,
+)
 
-socketio = SocketIO(app, cors_allowed_origins=["http://localhost:5000", "http://localhost:5001"], async_mode="threading")
+socketio = SocketIO(app, cors_allowed_origins=CORS_ALLOWED_ORIGINS, async_mode="threading")
 
-# ── Rate Limiting (in-memory) ──────────────────────────────────
 _login_attempts = {}
-
-# Track last expiry run
 _last_expiry_check = {"time": None}
+
+
+def _notify_vehicle(payload: dict) -> None:
+    try:
+        http_requests.post(
+            f"{VEHICLE_APP_URL}/api/notify",
+            json=payload,
+            headers={"X-Notify-Secret": NOTIFY_SECRET},
+            timeout=2,
+        )
+    except Exception as exc:
+        logger.debug("Vehicle notification failed: %s", exc)
 
 
 @app.before_request
 def enforce_session_security():
+    if request.endpoint in ("healthz", "readyz"):
+        return
     session.permanent = True
     now = datetime.now()
     if _last_expiry_check["time"] is None or (now - _last_expiry_check["time"]).total_seconds() > 60:
         expire_old_requests()
         _last_expiry_check["time"] = now
+
+
+# ── Health Probes ──────────────────────────────────────────────
+
+@app.route("/healthz")
+def healthz():
+    return jsonify({"status": "ok", "service": "provider"}), 200
+
+
+@app.route("/readyz")
+def readyz():
+    ok, info = check_db_health()
+    code = 200 if ok else 503
+    return jsonify({"status": "ready" if ok else "unavailable", "service": "provider", "db": info}), code
 
 
 # ── Error Handlers ─────────────────────────────────────────────
@@ -67,6 +136,7 @@ def page_not_found(e):
 
 @app.errorhandler(500)
 def internal_error(e):
+    logger.exception("Unhandled error in provider portal")
     return render_template("errors.html", code=500, message="Something went wrong"), 500
 
 
@@ -87,21 +157,17 @@ def logout():
 @csrf.exempt
 def operator_logout(token):
     """Token-based operator logout — does NOT touch Flask session."""
-    conn = get_db()
-    try:
+    with db_transaction() as conn:
         op = conn.execute("SELECT username FROM operators WHERE session_token=?", (token,)).fetchone()
         if op:
             conn.execute(
                 "UPDATE operators SET is_online=0, session_token=NULL, last_logout=? WHERE session_token=?",
-                (datetime.now().isoformat(), token)
+                (datetime.now().isoformat(), token),
             )
-            conn.commit()
-    finally:
-        conn.close()
     return redirect(url_for("index"))
 
 
-# ── Operator Login ──────────────────────────────────
+# ── Operator Login ─────────────────────────────────────────────
 
 @app.route("/operator_login", methods=["GET", "POST"])
 def operator_login():
@@ -126,18 +192,12 @@ def operator_login():
                 return redirect(url_for("operator_login"))
             clear_rate_limit(_login_attempts, client_ip)
 
-            # Generate unique session token (enables multi-tab)
             token = uuid.uuid4().hex
-            conn2 = get_db()
-            try:
+            with db_transaction() as conn2:
                 conn2.execute(
                     "UPDATE operators SET is_online=1, session_token=?, last_login=? WHERE username=?",
-                    (token, datetime.now().isoformat(), username)
+                    (token, datetime.now().isoformat(), username),
                 )
-                conn2.commit()
-            finally:
-                conn2.close()
-
             return redirect(url_for("station", token=token))
         else:
             flash("Invalid username or password.", "error")
@@ -145,7 +205,7 @@ def operator_login():
     return render_template("operator_login.html")
 
 
-# ── Admin Login (hardcoded credentials) ────────────────────────
+# ── Admin Login (DB-backed hashed password) ────────────────────
 
 @app.route("/admin_login", methods=["GET", "POST"])
 def admin_login():
@@ -158,11 +218,32 @@ def admin_login():
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
 
-        if username == ADMIN_USERNAME and password == ADMIN_PASSWORD:
+        authenticated = False
+        full_name = "Administrator"
+
+        conn = get_db()
+        try:
+            admin_row = conn.execute("SELECT * FROM admins WHERE username=?", (username,)).fetchone()
+        finally:
+            conn.close()
+
+        if admin_row and check_password_hash(admin_row["password"], password):
+            authenticated = True
+            full_name = admin_row["full_name"] or "Administrator"
+        elif (
+            not IS_PRODUCTION
+            and username == ADMIN_USERNAME
+            and ADMIN_PASSWORD
+            and password == ADMIN_PASSWORD
+            and admin_row is None
+        ):
+            authenticated = True
+
+        if authenticated:
             clear_rate_limit(_login_attempts, client_ip)
             session["role"] = "admin"
-            session["username"] = ADMIN_USERNAME
-            session["full_name"] = "Administrator"
+            session["username"] = username
+            session["full_name"] = full_name
             return redirect(url_for("admin"))
         else:
             flash("Invalid admin credentials.", "error")
@@ -170,15 +251,15 @@ def admin_login():
     return render_template("admin_login.html")
 
 
-# ── Admin Auth Helper ──────────────────────────────────────────
+# ── Auth Helpers ───────────────────────────────────────────────
 
 def _require_admin():
-    """Return True if current session is admin, else False."""
     return session.get("role") == "admin"
 
 
 def _get_operator_by_token(token):
-    """Look up operator by session token. Returns row or None."""
+    if not token:
+        return None
     conn = get_db()
     try:
         return conn.execute(
@@ -188,7 +269,7 @@ def _get_operator_by_token(token):
         conn.close()
 
 
-# ── Station Panel ──────────────────────────────────
+# ── Station Panel ──────────────────────────────────────────────
 
 @app.route("/station/<token>")
 def station(token):
@@ -200,29 +281,34 @@ def station(token):
     assigned_pump = operator["assigned_pump"]
     conn = get_db()
     try:
-        requests_list = conn.execute("""
+        requests_list = conn.execute(
+            """
             SELECT fuel_requests.*, vehicles.driver_name, vehicles.wallet_balance
             FROM fuel_requests
             JOIN vehicles ON fuel_requests.vehicle_id = vehicles.vehicle_id
             WHERE LOWER(fuel_requests.status) IN ('pending','processing')
               AND fuel_requests.pump_number = ?
             ORDER BY fuel_requests.created_at ASC
-        """, (assigned_pump,)).fetchall()
+            """,
+            (assigned_pump,),
+        ).fetchall()
     finally:
         conn.close()
 
-    return render_template("station.html",
-                           requests=requests_list,
-                           pumps=[assigned_pump],
-                           operator_name=operator["full_name"],
-                           assigned_pump=assigned_pump,
-                           token=token,
-                           qr_data=None,
-                           qr_amount=None,
-                           qr_vehicle=None)
+    return render_template(
+        "station.html",
+        requests=requests_list,
+        pumps=[assigned_pump],
+        operator_name=operator["full_name"],
+        assigned_pump=assigned_pump,
+        token=token,
+        qr_data=None,
+        qr_amount=None,
+        qr_vehicle=None,
+    )
 
 
-# ── Start Dispensing (POST only) ─────────────────────────────
+# ── Start Dispensing (POST only, atomic) ───────────────────────
 
 @app.route("/start/<token>/<int:request_id>", methods=["POST"])
 def start_dispense(token, request_id):
@@ -231,94 +317,43 @@ def start_dispense(token, request_id):
         flash("Session expired. Please login again.", "error")
         return redirect(url_for("operator_login"))
 
-    conn = get_db()
     try:
-        request_data = conn.execute(
-            "SELECT * FROM fuel_requests WHERE id=? AND status='pending'",
-            (request_id,)
-        ).fetchone()
+        result = dispense_fuel_request(
+            request_id=request_id,
+            operator_name=operator["full_name"],
+            assigned_pump=operator["assigned_pump"],
+        )
+    except (ResourceNotFoundError, InvalidStateError, PumpOwnershipError) as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("station", token=token))
 
-        if not request_data:
-            flash("Request not found or already processed.", "error")
-            return redirect(url_for("station", token=token))
+    _notify_vehicle({
+        "event": "status_update",
+        "request_id": result.request_id,
+        "vehicle_id": result.vehicle_id,
+        "status": result.status,
+        "payment": result.payment,
+        "amount": float(result.cost),
+        "wallet_balance": float(result.new_balance),
+        "pump": result.pump_number,
+        "time": result.time,
+    })
 
-        vehicle = conn.execute(
-            "SELECT * FROM vehicles WHERE vehicle_id=?",
-            (request_data["vehicle_id"],)
-        ).fetchone()
+    socketio.emit("status_update", {"request_id": result.request_id, "status": result.status}, namespace="/provider")
 
-        cost = request_data["amount"]
-        now = datetime.now().isoformat()
-        op_name = operator["full_name"]
-        qr_data = None
-
-        # Wallet-only payment
-        if vehicle["wallet_balance"] >= cost:
-            new_balance = round(vehicle["wallet_balance"] - cost, 2)
-            conn.execute("UPDATE vehicles SET wallet_balance=? WHERE vehicle_id=?",
-                         (new_balance, vehicle["vehicle_id"]))
-            payment = "wallet"
-            status = "completed"
-
-            # Deduct fuel from inventory
-            inv_fuel = request_data["fuel_type"]
-            conn.execute("""
-                UPDATE fuel_inventory SET current_stock = MAX(0, current_stock - ?), updated_at = ?
-                WHERE fuel_type = ?
-            """, (request_data["liters"], now, inv_fuel))
-
-            log_notification(vehicle["vehicle_id"], vehicle["driver_name"], "fuel_dispensed",
-                              f"Fuel dispensed: ₹{cost:.2f} deducted. Balance: ₹{new_balance:.2f}")
-        else:
-            payment = "none"
-            status = "failed"
-            new_balance = vehicle["wallet_balance"]
-            deficit = round(cost - vehicle["wallet_balance"], 2)
-
-            upi_str = f"upi://pay?pa=fuelpay@upi&pn=FuelPay&am={deficit}&cu=INR&tn=Fuel+Payment+{vehicle['vehicle_id']}"
-            qr_data = generate_qr_base64(upi_str)
-
-            log_notification(vehicle["vehicle_id"], vehicle["driver_name"], "payment_failed",
-                              f"Insufficient balance for ₹{cost:.2f}. Wallet: ₹{vehicle['wallet_balance']:.2f}")
-
-        conn.execute("""
-            UPDATE fuel_requests SET status=?, payment_source=?, operator_name=?, updated_at=? WHERE id=?
-        """, (status, payment, op_name, now, request_data["id"]))
-
-        conn.commit()
-    finally:
-        conn.close()
-
-    # Notify vehicle portal via HTTP
-    try:
-        http_requests.post("http://localhost:5000/api/notify", json={
-            "event": "status_update",
-            "request_id": request_data["id"],
-            "vehicle_id": request_data["vehicle_id"],
-            "status": status,
-            "payment": payment,
-            "amount": cost,
-            "wallet_balance": new_balance,
-            "pump": request_data["pump_number"],
-            "time": now
-        }, headers={"X-Notify-Secret": NOTIFY_SECRET}, timeout=2)
-    except Exception:
-        pass
-
-    socketio.emit("status_update", {
-        "request_id": request_data["id"],
-        "status": status
-    }, namespace="/provider")
-
-    if status == "completed":
-        flash(f"✅ Dispensing complete — ₹{cost:.2f} deducted from {request_data['vehicle_id']}'s wallet.", "success")
+    if result.status == "completed":
+        flash(f"✅ Dispensing complete — ₹{result.cost:.2f} deducted from {result.vehicle_id}'s wallet.", "success")
     else:
-        flash(f"❌ Payment failed — {request_data['vehicle_id']} has insufficient wallet balance (₹{vehicle['wallet_balance']:.2f}). Need ₹{cost:.2f}.", "error")
+        flash(
+            f"❌ Payment failed — {result.vehicle_id} has insufficient wallet balance "
+            f"(₹{result.previous_balance:.2f}). Need ₹{result.cost:.2f}.",
+            "error",
+        )
 
     return redirect(url_for("station", token=token))
 
 
-# ── Reject Request (POST only) ────────────────────────────────
+# ── Reject Request (POST only, atomic) ─────────────────────────
 
 @app.route("/reject/<token>/<int:request_id>", methods=["POST"])
 def reject_request(token, request_id):
@@ -327,74 +362,68 @@ def reject_request(token, request_id):
         flash("Session expired. Please login again.", "error")
         return redirect(url_for("operator_login"))
 
-    conn = get_db()
     try:
-        request_data = conn.execute(
-            "SELECT * FROM fuel_requests WHERE id=? AND status='pending'",
-            (request_id,)
-        ).fetchone()
-
-        if not request_data:
-            flash("Request not found or already processed.", "error")
-            return redirect(url_for("station", token=token))
-
-        now = datetime.now().isoformat()
-        conn.execute(
-            "UPDATE fuel_requests SET status='rejected', payment_source='none', updated_at=? WHERE id=?",
-            (now, request_id)
+        rejected = reject_fuel_request(
+            request_id=request_id,
+            assigned_pump=operator["assigned_pump"],
+            operator_name=operator["full_name"],
         )
-        conn.commit()
-    finally:
-        conn.close()
+    except (InvalidStateError, PumpOwnershipError) as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("station", token=token))
 
-    try:
-        http_requests.post("http://localhost:5000/api/notify", json={
-            "event": "status_update",
-            "request_id": request_id,
-            "vehicle_id": request_data["vehicle_id"],
-            "status": "rejected",
-            "payment": "none",
-            "amount": request_data["amount"],
-            "pump": request_data["pump_number"],
-            "time": now
-        }, headers={"X-Notify-Secret": NOTIFY_SECRET}, timeout=2)
-    except Exception:
-        pass
+    _notify_vehicle({
+        "event": "status_update",
+        "request_id": rejected["request_id"],
+        "vehicle_id": rejected["vehicle_id"],
+        "status": "rejected",
+        "payment": "none",
+        "amount": float(rejected["amount"]),
+        "pump": rejected["pump"],
+        "time": rejected["time"],
+    })
 
-    socketio.emit("status_update", {
-        "request_id": request_id,
-        "status": "rejected"
-    }, namespace="/provider")
-
-    flash(f"Request from {request_data['vehicle_id']} rejected.", "info")
+    socketio.emit("status_update", {"request_id": request_id, "status": "rejected"}, namespace="/provider")
+    flash(f"Request from {rejected['vehicle_id']} rejected.", "info")
     return redirect(url_for("station", token=token))
 
 
-# ── Station JSON API ──────────────────────────────────────────
+# ── Station JSON API ───────────────────────────────────────────
 
 @app.route("/api/station")
 def api_station():
-    if session.get("role") != "operator":
+    token = request.headers.get("X-Operator-Token") or request.args.get("token")
+    assigned_pump = None
+    if token:
+        op = _get_operator_by_token(token)
+        if not op:
+            return jsonify({"error": "unauthorized"}), 401
+        assigned_pump = op["assigned_pump"]
+    elif session.get("role") == "operator":
+        assigned_pump = session.get("assigned_pump")
+    else:
         return jsonify({"error": "unauthorized"}), 401
 
-    assigned_pump = session.get("assigned_pump")
     conn = get_db()
     try:
-        requests_list = conn.execute("""
+        requests_list = conn.execute(
+            """
             SELECT fuel_requests.*, vehicles.driver_name
             FROM fuel_requests
             JOIN vehicles ON fuel_requests.vehicle_id = vehicles.vehicle_id
             WHERE LOWER(fuel_requests.status) IN ('pending','processing')
               AND fuel_requests.pump_number = ?
             ORDER BY fuel_requests.created_at ASC
-        """, (assigned_pump,)).fetchall()
+            """,
+            (assigned_pump,),
+        ).fetchall()
     finally:
         conn.close()
 
-    return jsonify([dict(r) for r in requests_list])
+    return jsonify(normalize_json(requests_list))
 
 
-# ── Receive notifications from vehicle app ───────────────────
+# ── Receive notifications from vehicle app ─────────────────────
 
 @app.route("/api/notify", methods=["POST"])
 @csrf.exempt
@@ -411,7 +440,7 @@ def api_notify():
     return jsonify({"ok": True})
 
 
-# ── Admin Dashboard ────────────────────────────────
+# ── Admin Dashboard ────────────────────────────────────────────
 
 @app.route("/admin")
 def admin():
@@ -420,118 +449,125 @@ def admin():
 
     conn = get_db()
     try:
-        # Fuel transactions
-        fuel_rows = conn.execute("""
+        day_expr = conn.date_expr("created_at")
+
+        fuel_rows = conn.execute(
+            """
             SELECT fuel_requests.*, vehicles.driver_name
             FROM fuel_requests
             JOIN vehicles ON fuel_requests.vehicle_id = vehicles.vehicle_id
             ORDER BY fuel_requests.created_at DESC
-        """).fetchall()
+            """
+        ).fetchall()
 
-        fuel_stats = conn.execute("""
+        fuel_stats = conn.execute(
+            """
             SELECT
                 COALESCE(SUM(liters), 0) as total_liters,
                 COALESCE(SUM(amount), 0) as total_fuel_revenue,
                 COUNT(*) as completed_count
             FROM fuel_requests WHERE status='completed'
-        """).fetchone()
+            """
+        ).fetchone()
 
-        cancelled_rows = conn.execute("""
+        cancelled_rows = conn.execute(
+            """
             SELECT fuel_requests.*, vehicles.driver_name
             FROM fuel_requests
             JOIN vehicles ON fuel_requests.vehicle_id = vehicles.vehicle_id
             WHERE fuel_requests.status IN ('cancelled', 'rejected', 'expired')
             ORDER BY fuel_requests.updated_at DESC
-        """).fetchall()
+            """
+        ).fetchall()
 
         recharge_rows = conn.execute("SELECT * FROM recharges ORDER BY created_at DESC").fetchall()
 
-        recharge_stats = conn.execute("""
+        recharge_stats = conn.execute(
+            """
             SELECT
                 COALESCE(SUM(amount), 0) as total_recharge_amount,
                 COUNT(*) as recharge_count
             FROM recharges
-        """).fetchone()
+            """
+        ).fetchone()
 
-        vehicles = conn.execute("""
-            SELECT vehicle_id, driver_name, phone, wallet_balance, created_at
-            FROM vehicles ORDER BY created_at DESC
-        """).fetchall()
+        vehicles = conn.execute(
+            "SELECT vehicle_id, driver_name, phone, wallet_balance, created_at FROM vehicles ORDER BY created_at DESC"
+        ).fetchall()
 
-        # Fuel prices from DB
         fuel_prices_rows = conn.execute("SELECT * FROM fuel_prices ORDER BY id").fetchall()
 
-        # Chart data: daily revenue (last 7 days)
-        daily_revenue = [dict(r) for r in conn.execute("""
-            SELECT DATE(created_at) as day, SUM(amount) as revenue, SUM(liters) as liters
-            FROM fuel_requests WHERE status='completed'
-            GROUP BY DATE(created_at) ORDER BY day DESC LIMIT 7
-        """).fetchall()]
+        daily_revenue = normalize_json(
+            conn.execute(
+                f"""
+                SELECT {day_expr} as day, SUM(amount) as revenue, SUM(liters) as liters
+                FROM fuel_requests WHERE status='completed'
+                GROUP BY {day_expr} ORDER BY day DESC LIMIT 7
+                """
+            ).fetchall()
+        )
 
-        # Fuel type breakdown
-        fuel_type_breakdown = [dict(r) for r in conn.execute("""
-            SELECT fuel_type, fuel_variant, SUM(liters) as total_liters, SUM(amount) as total_amount
-            FROM fuel_requests WHERE status='completed'
-            GROUP BY fuel_type, fuel_variant
-        """).fetchall()]
+        fuel_type_breakdown = normalize_json(
+            conn.execute(
+                """
+                SELECT fuel_type, fuel_variant, SUM(liters) as total_liters, SUM(amount) as total_amount
+                FROM fuel_requests WHERE status='completed'
+                GROUP BY fuel_type, fuel_variant
+                """
+            ).fetchall()
+        )
 
-        # Operator sales breakdown (for pie chart)
-        operator_sales = [dict(r) for r in conn.execute("""
-            SELECT operator_name, SUM(liters) as total_liters, SUM(amount) as total_amount
-            FROM fuel_requests
-            WHERE status='completed' AND operator_name != '' AND operator_name IS NOT NULL
-            GROUP BY operator_name
-        """).fetchall()]
+        operator_sales = normalize_json(
+            conn.execute(
+                """
+                SELECT operator_name, SUM(liters) as total_liters, SUM(amount) as total_amount
+                FROM fuel_requests
+                WHERE status='completed' AND operator_name != '' AND operator_name IS NOT NULL
+                GROUP BY operator_name
+                """
+            ).fetchall()
+        )
 
-        # Registered operators (with duty info)
-        operators_list = conn.execute("""
+        operators_list = conn.execute(
+            """
             SELECT id, username, full_name, assigned_pump, is_online, last_login, last_logout, created_at
             FROM operators ORDER BY created_at DESC
-        """).fetchall()
+            """
+        ).fetchall()
 
-        # Find which pumps are already assigned
-        assigned_pumps = set()
-        for op in operators_list:
-            if op["assigned_pump"]:
-                assigned_pumps.add(op["assigned_pump"])
+        assigned_pumps = {op["assigned_pump"] for op in operators_list if op["assigned_pump"]}
         total_pumps = get_total_pumps()
         available_pumps = [p for p in range(1, total_pumps + 1) if p not in assigned_pumps]
 
-        # Fuel inventory
-        fuel_inventory = [dict(r) for r in conn.execute(
-            "SELECT * FROM fuel_inventory ORDER BY fuel_type"
-        ).fetchall()]
+        fuel_inventory = normalize_json(
+            conn.execute("SELECT * FROM fuel_inventory ORDER BY fuel_type").fetchall()
+        )
 
-        # Fuel orders
-        fuel_orders = conn.execute(
-            "SELECT * FROM fuel_orders ORDER BY ordered_at DESC"
-        ).fetchall()
-
-        # Notification log
-        notifications = conn.execute("""
-            SELECT * FROM notifications ORDER BY id DESC LIMIT 20
-        """).fetchall()
+        fuel_orders = conn.execute("SELECT * FROM fuel_orders ORDER BY ordered_at DESC").fetchall()
+        notifications = conn.execute("SELECT * FROM notifications ORDER BY id DESC LIMIT 20").fetchall()
     finally:
         conn.close()
 
-    return render_template("admin.html",
-                           requests=fuel_rows,
-                           fuel_stats=fuel_stats,
-                           cancelled_requests=cancelled_rows,
-                           recharges=recharge_rows,
-                           recharge_stats=recharge_stats,
-                           vehicles=vehicles,
-                           fuel_prices=fuel_prices_rows,
-                           total_pumps=total_pumps,
-                           daily_revenue=daily_revenue,
-                           fuel_type_breakdown=fuel_type_breakdown,
-                           operator_sales=operator_sales,
-                           operators=operators_list,
-                           available_pumps=available_pumps,
-                           fuel_inventory=fuel_inventory,
-                           fuel_orders=fuel_orders,
-                           notifications=notifications,
-                           show_inventory_to_users=get_show_inventory())
+    return render_template(
+        "admin.html",
+        requests=fuel_rows,
+        fuel_stats=fuel_stats,
+        cancelled_requests=cancelled_rows,
+        recharges=recharge_rows,
+        recharge_stats=recharge_stats,
+        vehicles=vehicles,
+        fuel_prices=fuel_prices_rows,
+        total_pumps=total_pumps,
+        daily_revenue=daily_revenue,
+        fuel_type_breakdown=fuel_type_breakdown,
+        operator_sales=operator_sales,
+        operators=operators_list,
+        available_pumps=available_pumps,
+        fuel_inventory=fuel_inventory,
+        fuel_orders=fuel_orders,
+        notifications=notifications,
+        show_inventory_to_users=get_show_inventory(),
+    )
 
 
 # ── Admin: Update Fuel Prices ──────────────────────────────────
@@ -541,87 +577,70 @@ def admin_update_prices():
     if not _require_admin():
         return redirect(url_for("admin_login"))
 
-    conn = get_db()
-    try:
-        now = datetime.now().isoformat()
-
+    now = datetime.now().isoformat()
+    with db_transaction() as conn:
         for key in ["petrol_normal", "petrol_performance", "diesel"]:
             price_str = request.form.get(key, "")
             if price_str:
                 try:
-                    price = round(float(price_str), 2)
+                    price = to_decimal(price_str, "price")
                     if price > 0:
                         conn.execute(
                             "UPDATE fuel_prices SET price_per_litre=?, updated_at=? WHERE fuel_key=?",
-                            (price, now, key)
+                            (price, now, key),
                         )
-                except ValueError:
+                except Exception:
                     pass
 
-        conn.commit()
-    finally:
-        conn.close()
-
-    # Reload prices into memory
-    from config import _load_fuel_prices
     _load_fuel_prices()
-
     flash("Fuel prices updated successfully!", "success")
     return redirect(url_for("admin"))
 
 
-# ── Admin: Update Station Settings ──────────────────────────────
+# ── Admin: Update Station Settings ─────────────────────────────
 
 @app.route("/admin/update_settings", methods=["POST"])
 def admin_update_settings():
     if not _require_admin():
         return redirect(url_for("admin_login"))
 
-    conn = get_db()
-    try:
-        total_pumps_str = request.form.get("total_pumps", "")
-        if total_pumps_str.isdigit():
-            total_pumps = int(total_pumps_str)
-            if total_pumps > 0:
+    total_pumps_str = request.form.get("total_pumps", "")
+    if total_pumps_str.isdigit():
+        total_pumps = int(total_pumps_str)
+        if total_pumps > 0:
+            with db_transaction() as conn:
                 conn.execute(
                     "UPDATE settings SET value=? WHERE key='total_pumps'",
-                    (str(total_pumps),)
+                    (str(total_pumps),),
                 )
-                conn.commit()
-                flash(f"Total pumps updated to {total_pumps} successfully!", "success")
-            else:
-                flash("Total pumps must be at least 1.", "error")
-    finally:
-        conn.close()
+            flash(f"Total pumps updated to {total_pumps} successfully!", "success")
+        else:
+            flash("Total pumps must be at least 1.", "error")
 
     return redirect(url_for("admin"))
 
 
-# ── Admin: Toggle Inventory Visibility ────────────────────────
+# ── Admin: Toggle Inventory Visibility ─────────────────────────
 
 @app.route("/admin/toggle_inventory_visibility", methods=["POST"])
 def admin_toggle_inventory_visibility():
     if not _require_admin():
         return redirect(url_for("admin_login"))
 
-    conn = get_db()
-    try:
+    with db_transaction() as conn:
         current = conn.execute("SELECT value FROM settings WHERE key='show_inventory_to_users'").fetchone()
-        new_val = "0" if (current and current["value"] == "1") else "1"
+        new_val = "0" if (current and str(current["value"]) == "1") else "1"
         conn.execute(
             "UPDATE settings SET value=? WHERE key='show_inventory_to_users'",
-            (new_val,)
+            (new_val,),
         )
-        conn.commit()
-    finally:
-        conn.close()
 
     state = "ON" if new_val == "1" else "OFF"
     flash(f"Fuel inventory visibility for users is now {state}.", "success")
     return redirect(url_for("admin"))
 
 
-# ── Admin: Register Operator ────────────────────────────
+# ── Admin: Register Operator ───────────────────────────────────
 
 @app.route("/admin/register_operator", methods=["POST"])
 def admin_register_operator():
@@ -636,11 +655,9 @@ def admin_register_operator():
     if not full_name or not username or not password or not pump_str:
         flash("All fields are required.", "error")
         return redirect(url_for("admin"))
-
     if len(username) < 3 or len(username) > 50:
         flash("Username must be 3–50 characters.", "error")
         return redirect(url_for("admin"))
-
     if len(password) < 6:
         flash("Password must be at least 6 characters.", "error")
         return redirect(url_for("admin"))
@@ -655,57 +672,42 @@ def admin_register_operator():
         flash("Invalid pump number.", "error")
         return redirect(url_for("admin"))
 
-    conn = get_db()
-    try:
-        # Check username uniqueness
-        existing = conn.execute("SELECT id FROM operators WHERE username=?", (username,)).fetchone()
-        if existing:
+    with db_transaction() as conn:
+        if conn.execute("SELECT id FROM operators WHERE username=?", (username,)).fetchone():
             flash("Username already taken!", "error")
             return redirect(url_for("admin"))
-
-        # Check pump availability
-        pump_taken = conn.execute("SELECT id FROM operators WHERE assigned_pump=?", (assigned_pump,)).fetchone()
-        if pump_taken:
+        if conn.execute("SELECT id FROM operators WHERE assigned_pump=?", (assigned_pump,)).fetchone():
             flash(f"Pump {assigned_pump} is already assigned to another operator.", "error")
             return redirect(url_for("admin"))
 
-        hashed_pw = generate_password_hash(password)
         conn.execute(
             "INSERT INTO operators (username, password, full_name, assigned_pump, created_at) VALUES (?,?,?,?,?)",
-            (username, hashed_pw, full_name, assigned_pump, datetime.now().isoformat())
+            (username, generate_password_hash(password), full_name, assigned_pump, datetime.now().isoformat()),
         )
-        conn.commit()
-    finally:
-        conn.close()
 
     flash(f"Operator '{full_name}' registered and assigned to Pump {assigned_pump}.", "success")
     return redirect(url_for("admin"))
 
 
-# ── Admin: Delete Operator ──────────────────────────────
+# ── Admin: Delete Operator ─────────────────────────────────────
 
 @app.route("/admin/delete_operator/<int:operator_id>", methods=["POST"])
 def admin_delete_operator(operator_id):
     if not _require_admin():
         return redirect(url_for("admin_login"))
 
-    conn = get_db()
-    try:
+    with db_transaction() as conn:
         op = conn.execute("SELECT full_name FROM operators WHERE id=?", (operator_id,)).fetchone()
         if not op:
             flash("Operator not found.", "error")
             return redirect(url_for("admin"))
-
         conn.execute("DELETE FROM operators WHERE id=?", (operator_id,))
-        conn.commit()
-    finally:
-        conn.close()
 
     flash(f"Operator '{op['full_name']}' removed successfully.", "success")
     return redirect(url_for("admin"))
 
 
-# ── Admin: Order Fuel ─────────────────────────────────
+# ── Admin: Order Fuel ──────────────────────────────────────────
 
 @app.route("/admin/order_fuel", methods=["POST"])
 def admin_order_fuel():
@@ -720,8 +722,8 @@ def admin_order_fuel():
         return redirect(url_for("admin"))
 
     try:
-        quantity = float(qty_str)
-    except ValueError:
+        quantity = to_decimal(qty_str, "quantity")
+    except Exception:
         flash("Invalid quantity.", "error")
         return redirect(url_for("admin"))
 
@@ -729,59 +731,34 @@ def admin_order_fuel():
         flash("Quantity must be greater than zero.", "error")
         return redirect(url_for("admin"))
 
-    conn = get_db()
-    try:
+    with db_transaction() as conn:
         conn.execute(
             "INSERT INTO fuel_orders (fuel_type, quantity, order_status, ordered_at) VALUES (?,?,?,?)",
-            (fuel_type, quantity, "pending", datetime.now().isoformat())
+            (fuel_type, quantity, "pending", datetime.now().isoformat()),
         )
-        conn.commit()
-    finally:
-        conn.close()
 
     flash(f"Fuel order placed: {quantity:.0f}L of {fuel_type.capitalize()}.", "success")
     return redirect(url_for("admin"))
 
 
-# ── Admin: Deliver Fuel Order ─────────────────────────
+# ── Admin: Deliver Fuel Order (atomic) ─────────────────────────
 
 @app.route("/admin/deliver_order/<int:order_id>", methods=["POST"])
 def admin_deliver_order(order_id):
     if not _require_admin():
         return redirect(url_for("admin_login"))
 
-    now = datetime.now().isoformat()
-    conn = get_db()
     try:
-        order = conn.execute("SELECT * FROM fuel_orders WHERE id=? AND order_status='pending'", (order_id,)).fetchone()
-        if not order:
-            flash("Order not found or already delivered.", "error")
-            return redirect(url_for("admin"))
+        delivered = deliver_fuel_order(order_id)
+    except InvalidStateError as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("admin"))
 
-        # Add fuel to inventory
-        inv = conn.execute("SELECT * FROM fuel_inventory WHERE fuel_type=?", (order["fuel_type"],)).fetchone()
-        if inv:
-            new_stock = min(inv["current_stock"] + order["quantity"], inv["max_capacity"])
-            conn.execute(
-                "UPDATE fuel_inventory SET current_stock=?, updated_at=? WHERE fuel_type=?",
-                (new_stock, now, order["fuel_type"])
-            )
-        else:
-            conn.execute(
-                "INSERT INTO fuel_inventory (fuel_type, current_stock, max_capacity, updated_at) VALUES (?,?,?,?)",
-                (order["fuel_type"], order["quantity"], 10000, now)
-            )
-
-        # Mark order as delivered
-        conn.execute(
-            "UPDATE fuel_orders SET order_status='delivered', delivered_at=? WHERE id=?",
-            (now, order_id)
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-    flash(f"Order #{order_id} delivered! {order['quantity']:.0f}L of {order['fuel_type'].capitalize()} added to inventory.", "success")
+    flash(
+        f"Order #{delivered['order_id']} delivered! {delivered['quantity']:.0f}L of "
+        f"{delivered['fuel_type'].capitalize()} added to inventory.",
+        "success",
+    )
     return redirect(url_for("admin"))
 
 
@@ -793,7 +770,6 @@ def admin_export_csv():
         return redirect(url_for("admin_login"))
 
     export_type = request.args.get("type", "fuel")
-
     conn = get_db()
     try:
         output = io.StringIO()
@@ -807,16 +783,20 @@ def admin_export_csv():
             filename = "recharges_export.csv"
         else:
             writer.writerow(["ID", "Vehicle ID", "Driver", "Pump", "Fuel Type", "Variant", "Liters", "Amount", "Status", "Payment", "Created", "Updated"])
-            rows = conn.execute("""
+            rows = conn.execute(
+                """
                 SELECT fuel_requests.*, vehicles.driver_name
                 FROM fuel_requests
                 JOIN vehicles ON fuel_requests.vehicle_id = vehicles.vehicle_id
                 ORDER BY fuel_requests.id DESC
-            """).fetchall()
+                """
+            ).fetchall()
             for r in rows:
-                writer.writerow([r["id"], r["vehicle_id"], r["driver_name"], r["pump_number"],
-                                 r["fuel_type"], r["fuel_variant"], r["liters"], r["amount"],
-                                 r["status"], r["payment_source"], r["created_at"], r["updated_at"]])
+                writer.writerow([
+                    r["id"], r["vehicle_id"], r["driver_name"], r["pump_number"],
+                    r["fuel_type"], r["fuel_variant"], r["liters"], r["amount"],
+                    r["status"], r["payment_source"], r["created_at"], r["updated_at"],
+                ])
             filename = "fuel_transactions_export.csv"
     finally:
         conn.close()
@@ -824,7 +804,7 @@ def admin_export_csv():
     return Response(
         output.getvalue(),
         mimetype="text/csv",
-        headers={"Content-Disposition": f"attachment; filename={filename}"}
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
     )
 
 
@@ -841,33 +821,32 @@ def admin_reset_password():
     if not vehicle_id or not new_password:
         flash("Vehicle ID and new password are required.", "error")
         return redirect(url_for("admin"))
-
     if len(new_password) < 6:
         flash("Password must be at least 6 characters.", "error")
         return redirect(url_for("admin"))
 
-    conn = get_db()
-    try:
+    with db_transaction() as conn:
         vehicle = conn.execute("SELECT * FROM vehicles WHERE vehicle_id=?", (vehicle_id,)).fetchone()
-
         if not vehicle:
             flash(f"Vehicle '{vehicle_id}' not found.", "error")
             return redirect(url_for("admin"))
-
-        hashed = generate_password_hash(new_password)
-        conn.execute("UPDATE vehicles SET password=? WHERE vehicle_id=?", (hashed, vehicle_id))
-        conn.commit()
-    finally:
-        conn.close()
-
-    log_notification(vehicle_id, vehicle["driver_name"], "password_reset",
-                      f"Password reset by admin for {vehicle_id}")
+        conn.execute(
+            "UPDATE vehicles SET password=? WHERE vehicle_id=?",
+            (generate_password_hash(new_password), vehicle_id),
+        )
+        log_notification(
+            vehicle_id,
+            vehicle["driver_name"],
+            "password_reset",
+            f"Password reset by admin for {vehicle_id}",
+            conn=conn,
+        )
 
     flash(f"Password reset for {vehicle_id} successfully.", "success")
     return redirect(url_for("admin"))
 
 
-# ── Admin JSON API ─────────────────────────────────────────────
+# ── Admin JSON APIs ────────────────────────────────────────────
 
 @app.route("/api/admin/stats")
 def api_admin_stats():
@@ -876,22 +855,25 @@ def api_admin_stats():
 
     conn = get_db()
     try:
-        fuel_stats = conn.execute("""
+        fuel_stats = conn.execute(
+            """
             SELECT
                 COALESCE(SUM(liters), 0) as total_liters,
                 COALESCE(SUM(amount), 0) as total_fuel_revenue,
                 COUNT(*) as completed_count
             FROM fuel_requests WHERE status='completed'
-        """).fetchone()
-
-        recharge_stats = conn.execute("""
+            """
+        ).fetchone()
+        recharge_stats = conn.execute(
+            """
             SELECT
                 COALESCE(SUM(amount), 0) as total_recharge_amount,
                 COUNT(*) as recharge_count
             FROM recharges
-        """).fetchone()
-
-        request_counts = conn.execute("""
+            """
+        ).fetchone()
+        request_counts = conn.execute(
+            """
             SELECT
                 COUNT(*) as total,
                 SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) as completed,
@@ -899,15 +881,20 @@ def api_admin_stats():
                 SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) as failed,
                 SUM(CASE WHEN status IN ('cancelled','rejected','expired') THEN 1 ELSE 0 END) as cancelled
             FROM fuel_requests
-        """).fetchone()
+            """
+        ).fetchone()
     finally:
         conn.close()
 
-    return jsonify({
-        "fuel": dict(fuel_stats),
-        "recharges": dict(recharge_stats),
-        "counts": dict(request_counts)
-    })
+    return jsonify(normalize_json({"fuel": fuel_stats, "recharges": recharge_stats, "counts": request_counts}))
+
+
+@app.route("/api/admin/wallet_integrity")
+def api_admin_wallet_integrity():
+    if not _require_admin():
+        return jsonify({"error": "unauthorized"}), 401
+    audit = reconcile_all_wallets()
+    return jsonify(audit), 200 if audit["all_consistent"] else 409
 
 
 # ── WebSocket Events ───────────────────────────────────────────
@@ -925,8 +912,5 @@ def vehicle_connect():
 
 if __name__ == "__main__":
     init_db()
-    print("=" * 50)
-    print("  PROVIDER PORTAL — http://localhost:5001")
-    print("  🔒 Password hashing + WebSocket real-time")
-    print("=" * 50)
-    socketio.run(app, host="0.0.0.0", port=5001, debug=True, allow_unsafe_werkzeug=True)
+    logger.info("Starting PROVIDER PORTAL on http://0.0.0.0:5001 (prod=%s)", IS_PRODUCTION)
+    socketio.run(app, host="0.0.0.0", port=5001, debug=not IS_PRODUCTION, allow_unsafe_werkzeug=not IS_PRODUCTION)

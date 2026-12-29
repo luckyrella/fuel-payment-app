@@ -1,0 +1,85 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: fuelpay-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-fuelpay}
+      POSTGRES_USER: ${POSTGRES_USER:-fuelpay}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fuelpay_dev_password}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fuelpay} -d ${POSTGRES_DB:-fuelpay}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  vehicle:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: fuelpay-vehicle
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      FLASK_ENV: ${FLASK_ENV:-development}
+      APP_MODULE: vehicle_app:app
+      PORT: "5000"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-fuelpay}:${POSTGRES_PASSWORD:-fuelpay_dev_password}@db:5432/${POSTGRES_DB:-fuelpay}
+      VEHICLE_SECRET_KEY: ${VEHICLE_SECRET_KEY:-dev_vehicle_secret_change_in_prod}
+      NOTIFY_SECRET: ${NOTIFY_SECRET:-dev_notify_secret_change_in_prod}
+      VEHICLE_APP_URL: http://vehicle:5000
+      PROVIDER_APP_URL: http://provider:5001
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5000,http://localhost:5001,http://localhost}
+      FORCE_HTTPS: "false"
+      SESSION_COOKIE_SECURE: "false"
+      TRUST_PROXY: "false"
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin1}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin1}
+    ports:
+      - "5000:5000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5000/readyz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  provider:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: fuelpay-provider
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      FLASK_ENV: ${FLASK_ENV:-development}
+      APP_MODULE: provider_app:app
+      PORT: "5001"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-fuelpay}:${POSTGRES_PASSWORD:-fuelpay_dev_password}@db:5432/${POSTGRES_DB:-fuelpay}
+      PROVIDER_SECRET_KEY: ${PROVIDER_SECRET_KEY:-dev_provider_secret_change_in_prod}
+      NOTIFY_SECRET: ${NOTIFY_SECRET:-dev_notify_secret_change_in_prod}
+      VEHICLE_APP_URL: http://vehicle:5000
+      PROVIDER_APP_URL: http://provider:5001
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5000,http://localhost:5001,http://localhost}
+      FORCE_HTTPS: "false"
+      SESSION_COOKIE_SECURE: "false"
+      TRUST_PROXY: "false"
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin1}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin1}
+    ports:
+      - "5001:5001"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5001/readyz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pgdata:

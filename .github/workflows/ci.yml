@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  test-sqlite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+      - name: Run unit and integration tests (SQLite)
+        run: pytest -v
+
+  test-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: fuelpay_test
+          POSTGRES_USER: fuelpay
+          POSTGRES_PASSWORD: fuelpay_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+      - name: Run unit and integration tests (PostgreSQL 16)
+        env:
+          TEST_DATABASE_URL: postgresql://fuelpay:fuelpay_test_password@localhost:5432/fuelpay_test
+        run: pytest -v
+
+  docker-build:
+    runs-on: ubuntu-latest
+    needs: [test-sqlite, test-postgres]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker image
+        run: docker build -t fuelpay:ci .
+      - name: Validate Compose config
+        run: docker compose config -q

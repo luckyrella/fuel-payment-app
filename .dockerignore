@@ -1,0 +1,24 @@
+.git
+.github
+.gitignore
+.env
+.env.*
+!.env.example
+__pycache__
+*.py[cod]
+*.pyo
+*.db
+*.db-wal
+*.db-shm
+*.log
+venv
+env
+.venv
+tests
+docs
+*.pptx
+*.zip
+*.png
+fuel pump hand
+create_ppt.py
+generate_charts.py

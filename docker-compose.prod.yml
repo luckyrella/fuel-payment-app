@@ -1,0 +1,70 @@
+services:
+  db:
+    ports: [] # Keep PostgreSQL private on the Docker network in production
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  vehicle:
+    ports: []
+    environment:
+      FLASK_ENV: production
+      FORCE_HTTPS: ${FORCE_HTTPS:-true}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
+      TRUST_PROXY: "true"
+      VEHICLE_SECRET_KEY: ${VEHICLE_SECRET_KEY:?Set VEHICLE_SECRET_KEY}
+      NOTIFY_SECRET: ${NOTIFY_SECRET:?Set NOTIFY_SECRET}
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  provider:
+    ports: []
+    environment:
+      FLASK_ENV: production
+      FORCE_HTTPS: ${FORCE_HTTPS:-true}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
+      TRUST_PROXY: "true"
+      PROVIDER_SECRET_KEY: ${PROVIDER_SECRET_KEY:?Set PROVIDER_SECRET_KEY}
+      NOTIFY_SECRET: ${NOTIFY_SECRET:?Set NOTIFY_SECRET}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD}
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: fuelpay-nginx
+    restart: unless-stopped
+    depends_on:
+      vehicle:
+        condition: service_healthy
+      provider:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./nginx/certs:/etc/nginx/certs:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
