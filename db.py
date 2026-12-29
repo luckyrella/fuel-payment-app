@@ -510,6 +510,23 @@ def _init_postgres_schema(conn: DBConnection) -> None:
             delivered_at TIMESTAMPTZ
         )
         """,
+        """
+        CREATE TABLE IF NOT EXISTS payment_orders (
+            id BIGSERIAL PRIMARY KEY,
+            order_id TEXT UNIQUE NOT NULL,
+            provider TEXT NOT NULL CHECK (provider IN ('sandbox', 'razorpay')),
+            vehicle_id TEXT NOT NULL REFERENCES vehicles(vehicle_id) ON DELETE RESTRICT,
+            amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0),
+            currency TEXT NOT NULL DEFAULT 'INR',
+            status TEXT NOT NULL DEFAULT 'created' CHECK (status IN ('created', 'paid', 'failed')),
+            provider_payment_id TEXT UNIQUE,
+            idempotency_key TEXT UNIQUE,
+            signature_verified INTEGER NOT NULL DEFAULT 0,
+            failure_reason TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            paid_at TIMESTAMPTZ
+        )
+        """,
         "CREATE INDEX IF NOT EXISTS idx_fuel_requests_vehicle_id ON fuel_requests(vehicle_id)",
         "CREATE INDEX IF NOT EXISTS idx_fuel_requests_status ON fuel_requests(status)",
         "CREATE INDEX IF NOT EXISTS idx_fuel_requests_created_at ON fuel_requests(created_at)",
@@ -518,6 +535,8 @@ def _init_postgres_schema(conn: DBConnection) -> None:
         "CREATE INDEX IF NOT EXISTS idx_recharges_vehicle_id ON recharges(vehicle_id)",
         "CREATE INDEX IF NOT EXISTS idx_wallet_tx_vehicle_id ON wallet_transactions(vehicle_id)",
         "CREATE INDEX IF NOT EXISTS idx_operators_session_token ON operators(session_token)",
+        "CREATE INDEX IF NOT EXISTS idx_payment_orders_vehicle_id ON payment_orders(vehicle_id)",
+        "CREATE INDEX IF NOT EXISTS idx_payment_orders_status ON payment_orders(status)",
     ]
     for stmt in statements:
         conn.execute(stmt)
@@ -651,6 +670,24 @@ def _init_sqlite_schema(conn: DBConnection) -> None:
             delivered_at TEXT
         )
         """,
+        """
+        CREATE TABLE IF NOT EXISTS payment_orders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id TEXT UNIQUE NOT NULL,
+            provider TEXT NOT NULL CHECK (provider IN ('sandbox', 'razorpay')),
+            vehicle_id TEXT NOT NULL,
+            amount REAL NOT NULL CHECK (amount > 0),
+            currency TEXT NOT NULL DEFAULT 'INR',
+            status TEXT NOT NULL DEFAULT 'created' CHECK (status IN ('created', 'paid', 'failed')),
+            provider_payment_id TEXT UNIQUE,
+            idempotency_key TEXT UNIQUE,
+            signature_verified INTEGER NOT NULL DEFAULT 0,
+            failure_reason TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            paid_at TEXT,
+            FOREIGN KEY (vehicle_id) REFERENCES vehicles(vehicle_id)
+        )
+        """,
     ]
     for stmt in statements:
         conn.execute(stmt)
@@ -684,6 +721,23 @@ def _init_sqlite_schema(conn: DBConnection) -> None:
         )
 
     for idx_sql in [
+        """
+        CREATE TABLE IF NOT EXISTS payment_orders (
+            id BIGSERIAL PRIMARY KEY,
+            order_id TEXT UNIQUE NOT NULL,
+            provider TEXT NOT NULL CHECK (provider IN ('sandbox', 'razorpay')),
+            vehicle_id TEXT NOT NULL REFERENCES vehicles(vehicle_id) ON DELETE RESTRICT,
+            amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0),
+            currency TEXT NOT NULL DEFAULT 'INR',
+            status TEXT NOT NULL DEFAULT 'created' CHECK (status IN ('created', 'paid', 'failed')),
+            provider_payment_id TEXT UNIQUE,
+            idempotency_key TEXT UNIQUE,
+            signature_verified INTEGER NOT NULL DEFAULT 0,
+            failure_reason TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            paid_at TIMESTAMPTZ
+        )
+        """,
         "CREATE INDEX IF NOT EXISTS idx_fuel_requests_vehicle_id ON fuel_requests(vehicle_id)",
         "CREATE INDEX IF NOT EXISTS idx_fuel_requests_status ON fuel_requests(status)",
         "CREATE INDEX IF NOT EXISTS idx_fuel_requests_created_at ON fuel_requests(created_at)",
@@ -692,6 +746,8 @@ def _init_sqlite_schema(conn: DBConnection) -> None:
         "CREATE INDEX IF NOT EXISTS idx_recharges_vehicle_id ON recharges(vehicle_id)",
         "CREATE INDEX IF NOT EXISTS idx_wallet_tx_vehicle_id ON wallet_transactions(vehicle_id)",
         "CREATE INDEX IF NOT EXISTS idx_operators_session_token ON operators(session_token)",
+        "CREATE INDEX IF NOT EXISTS idx_payment_orders_vehicle_id ON payment_orders(vehicle_id)",
+        "CREATE INDEX IF NOT EXISTS idx_payment_orders_status ON payment_orders(status)",
     ]:
         conn.execute(idx_sql)
 

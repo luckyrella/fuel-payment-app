@@ -45,11 +45,37 @@
                 style="padding: 0.4rem 0.8rem; font-size:0.82rem;">₹2,000</button>
         </div>
 
-        <button type="submit" class="btn btn-primary btn-block">
-            Recharge Wallet
+        <button type="button" id="gateway-pay-btn" class="btn btn-primary btn-block" style="margin-bottom:0.6rem;">
+            Pay &amp; Recharge via Gateway ({{ (payment_provider or 'sandbox')|upper }})
+        </button>
+        <button type="submit" class="btn btn-secondary btn-block" style="font-size:0.82rem;">
+            Direct Dev Recharge
         </button>
     </form>
 </div>
+<script>
+    document.getElementById("gateway-pay-btn").addEventListener("click", async function () {
+        const amountEl = document.getElementById("amount");
+        const amount = parseFloat(amountEl.value);
+        if (!amount || amount <= 0) {
+            amountEl.focus();
+            return;
+        }
+        const csrf = document.querySelector('input[name="csrf_token"]').value;
+        const idemKey = document.querySelector('input[name="idempotency_key"]').value;
+        const res = await fetch("/api/payments/create_order", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-CSRFToken": csrf, "Idempotency-Key": idemKey },
+            body: JSON.stringify({ amount, idempotency_key: idemKey })
+        });
+        const data = await res.json();
+        if (res.ok && data.checkout_url) {
+            window.location.href = data.checkout_url;
+        } else {
+            alert(data.error || "Could not create payment order.");
+        }
+    });
+</script>
 
 <!-- Recharge History -->
 {% if recharge_history %}

@@ -40,13 +40,20 @@ flowchart LR
    - Pump ownership enforced on dispense & reject actions.
    - Built-in wallet audit endpoint: `GET /api/admin/wallet_integrity`.
 
-3. **Security & Production Readiness**
+3. **End-to-End Payment Gateway Integration ([payment_service.py](payment_service.py))**
+   - Razorpay-compatible checkout pipeline: `POST /api/payments/create_order` → `GET /payment/checkout/<order_id>` → `POST /api/payments/verify` → `POST /api/payments/webhook`.
+   - Verifies **HMAC-SHA256** signatures (`order_id|payment_id` for checkout callbacks and raw body `X-Razorpay-Signature` for webhooks) using constant-time `hmac.compare_digest`.
+   - Tracks orders in `payment_orders` with conditional state transitions (`created → paid`) so duplicate verify calls, replayed webhooks, or concurrent verify + webhook races credit the wallet **exactly once**.
+   - Runs in `PAYMENT_PROVIDER=sandbox` locally using the exact same verification & webhook pipeline; switch to live/test Razorpay by setting `PAYMENT_PROVIDER=razorpay`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` in `.env`.
+
+4. **Security & Production Readiness**
    - Password & PIN hashing via Werkzeug, CSRF protection (`Flask-WTF`), security headers (`Flask-Talisman`), `ProxyFix` for reverse proxies, thread-safe login rate limiting, and constant-time HMAC verification (`hmac.compare_digest`) on `/api/notify`.
    - Admin authentication uses hashed passwords in the `admins` table instead of hardcoded route credentials.
    - Liveness (`/healthz`) and DB-checked readiness (`/readyz`) endpoints on both portals.
 
-4. **Automated Tests & CI**
-   - Unit, integration, and multi-threaded concurrency tests in [tests/](tests/) (zero lost updates, double-dispense blocked, double-delivery blocked, idempotent recharge, full Flask lifecycle, wallet integrity reconciliation).
+5. **Automated Tests, Concurrency Proof & CI**
+   - 25 unit, integration, payment gateway, and multi-threaded concurrency tests in [tests/](tests/) (zero lost updates, double-dispense blocked, double-delivery blocked, forged signatures rejected, idempotent recharge & webhook deduplication, full Flask lifecycle, wallet integrity reconciliation).
+   - Runnable live PostgreSQL proof script: `python scripts/concurrency_demo.py` (20 concurrent recharges, 10 concurrent dispenses on the same request, 8 concurrent verify + webhook settlements — 0 lost updates, 0 double-spends, 0 double-credits).
    - GitHub Actions workflow ([.github/workflows/ci.yml](.github/workflows/ci.yml)) tests against **both SQLite and PostgreSQL 16** and validates the Docker build.
 
 ---

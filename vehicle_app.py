@@ -22,7 +22,10 @@ from config import (
     MAX_LOGIN_ATTEMPTS,
     MAX_RECHARGE_AMOUNT,
     NOTIFY_SECRET,
+    PAYMENT_PROVIDER,
     PROVIDER_APP_URL,
+    RAZORPAY_KEY_ID,
+    SANDBOX_PAYMENT_SECRET,
     SESSION_COOKIE_SECURE,
     TRUST_PROXY,
     VEHICLE_SECRET_KEY,
@@ -31,6 +34,16 @@ from config import (
     get_show_inventory,
     init_db,
     validate_production_config,
+)
+from payment_service import (
+    PaymentGatewayError,
+    SignatureVerificationError,
+    complete_payment_order,
+    compute_checkout_signature,
+    create_payment_order,
+    fail_payment_order,
+    get_payment_order,
+    verify_webhook_signature,
 )
 from utils import (
     check_rate_limit,
@@ -495,7 +508,185 @@ def recharge():
         vehicle=vehicle,
         recharge_history=recharge_history,
         idempotency_key=uuid.uuid4().hex,
+        payment_provider=PAYMENT_PROVIDER,
     )
+
+
+# ── End-to-End Payment Gateway Flow (Razorpay-compatible) ─────
+
+@app.route("/api/payments/create_order", methods=["POST"])
+def api_create_payment_order():
+    if session.get("role") != "vehicle":
+        return jsonify({"error": "unauthorized"}), 401
+
+    payload = request.get_json(silent=True) or request.form
+    amount = payload.get("amount", 0)
+    idempotency_key = (
+        payload.get("idempotency_key")
+        or request.headers.get("Idempotency-Key")
+        or None
+    )
+    try:
+        order = create_payment_order(
+            vehicle_id=session["vehicle_id"],
+            amount=amount,
+            currency="INR",
+            idempotency_key=idempotency_key,
+        )
+    except (ValidationError, ResourceNotFoundError) as exc:
+        return jsonify({"error": str(exc)}), 400
+    except PaymentGatewayError as exc:
+        return jsonify({"error": str(exc)}), 502
+
+    return jsonify(
+        normalize_json(
+            {
+                **order,
+                "checkout_url": url_for("payment_checkout", order_id=order["order_id"]),
+            }
+        )
+    ), 201
+
+
+@app.route("/payment/checkout/<order_id>")
+def payment_checkout(order_id):
+    if session.get("role") != "vehicle":
+        return redirect(url_for("login"))
+
+    try:
+        order = get_payment_order(order_id, vehicle_id=session["vehicle_id"])
+    except ResourceNotFoundError:
+        flash("Payment order not found.", "error")
+        return redirect(url_for("recharge"))
+
+    sandbox_payment_id = None
+    sandbox_signature = None
+    if order["provider"] == "sandbox" and order["status"] == "created":
+        sandbox_payment_id = f"pay_sbx_{uuid.uuid4().hex[:14]}"
+        sandbox_signature = compute_checkout_signature(
+            order["order_id"], sandbox_payment_id, SANDBOX_PAYMENT_SECRET
+        )
+
+    return render_template(
+        "payment_checkout.html",
+        order=order,
+        razorpay_key_id=RAZORPAY_KEY_ID,
+        sandbox_payment_id=sandbox_payment_id,
+        sandbox_signature=sandbox_signature,
+    )
+
+
+@app.route("/api/payments/verify", methods=["POST"])
+def api_verify_payment():
+    if session.get("role") != "vehicle":
+        return jsonify({"error": "unauthorized"}), 401
+
+    data = request.get_json(silent=True) or request.form
+    order_id = (data.get("order_id") or data.get("razorpay_order_id") or "").strip()
+    payment_id = (data.get("payment_id") or data.get("razorpay_payment_id") or "").strip()
+    signature = (data.get("signature") or data.get("razorpay_signature") or "").strip()
+
+    try:
+        order = get_payment_order(order_id, vehicle_id=session["vehicle_id"])
+    except ResourceNotFoundError:
+        return jsonify({"error": "Payment order not found."}), 404
+
+    if data.get("simulate_failure") in ("1", "true", True) and order["provider"] == "sandbox":
+        fail_payment_order(order_id=order_id, reason="Payment declined in sandbox checkout")
+        if request.is_json:
+            return jsonify({"status": "failed", "order_id": order_id}), 200
+        flash("Payment failed/cancelled. Your wallet was not charged.", "error")
+        return redirect(url_for("recharge"))
+
+    try:
+        settled = complete_payment_order(
+            order_id=order["order_id"],
+            payment_id=payment_id,
+            signature=signature,
+            verify_sig=True,
+            source="checkout",
+        )
+    except SignatureVerificationError as exc:
+        if request.is_json:
+            return jsonify({"error": str(exc)}), 403
+        flash("Payment signature verification failed.", "error")
+        return redirect(url_for("recharge"))
+    except (ValidationError, InvalidStateError, ResourceNotFoundError) as exc:
+        if request.is_json:
+            return jsonify({"error": str(exc)}), 400
+        flash(str(exc), "error")
+        return redirect(url_for("recharge"))
+
+    if request.is_json:
+        return jsonify(
+            {
+                "status": "paid",
+                "order_id": settled.order_id,
+                "payment_id": settled.payment_id,
+                "amount": float(settled.amount),
+                "wallet_balance": float(settled.new_balance),
+                "already_paid": settled.already_paid,
+            }
+        ), 200
+
+    if settled.already_paid:
+        flash(f"Payment already verified. Current balance: ₹{settled.new_balance:.2f}", "info")
+    else:
+        flash(
+            f"Payment verified! ₹{settled.amount:.2f} added to wallet. New balance: ₹{settled.new_balance:.2f}",
+            "success",
+        )
+    return redirect(url_for("recharge"))
+
+
+@app.route("/api/payments/webhook", methods=["POST"])
+@csrf.exempt
+def api_payment_webhook():
+    """Razorpay-compatible webhook endpoint with HMAC-SHA256 verification and idempotency."""
+    raw_body = request.get_data(cache=True)
+    signature = (
+        request.headers.get("X-Razorpay-Signature")
+        or request.headers.get("X-Payment-Signature")
+        or ""
+    )
+    if not verify_webhook_signature(raw_body, signature):
+        return jsonify({"error": "invalid webhook signature"}), 403
+
+    payload = request.get_json(silent=True) or {}
+    event = payload.get("event", "")
+    entity = (payload.get("payload") or {}).get("payment", {}).get("entity", {})
+    order_id = entity.get("order_id", "")
+    payment_id = entity.get("id", "")
+
+    if not order_id:
+        return jsonify({"error": "missing order_id"}), 400
+
+    try:
+        if event == "payment.captured":
+            settled = complete_payment_order(
+                order_id=order_id,
+                payment_id=payment_id or f"wh_{uuid.uuid4().hex[:12]}",
+                signature="",
+                verify_sig=False,  # Webhook HMAC-SHA256 already verified over raw body
+                source="webhook",
+            )
+            return jsonify(
+                {
+                    "ok": True,
+                    "event": event,
+                    "order_id": settled.order_id,
+                    "already_paid": settled.already_paid,
+                    "wallet_balance": float(settled.new_balance),
+                }
+            ), 200
+        elif event == "payment.failed":
+            reason = entity.get("error_description") or "Payment failed via webhook"
+            fail_payment_order(order_id=order_id, reason=reason)
+            return jsonify({"ok": True, "event": event, "order_id": order_id, "status": "failed"}), 200
+    except (ResourceNotFoundError, InvalidStateError, ValidationError) as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    return jsonify({"ok": True, "ignored_event": event}), 200
 
 
 # ── Transaction History ────────────────────────────────────────

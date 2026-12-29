@@ -39,7 +39,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --no-index --find-links=/wheels -r requirements.txt \
     && rm -rf /wheels
 
-COPY config.py db.py utils.py wallet_service.py vehicle_app.py provider_app.py ./
+COPY config.py db.py utils.py wallet_service.py payment_service.py vehicle_app.py provider_app.py ./
 COPY scripts/ ./scripts/
 COPY templates/ ./templates/
 COPY static/ ./static/

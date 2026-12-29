@@ -48,6 +48,15 @@ SESSION_COOKIE_SECURE = os.environ.get(
 ).lower() in ("1", "true", "yes")
 TRUST_PROXY = os.environ.get("TRUST_PROXY", "true" if IS_PRODUCTION else "false").lower() in ("1", "true", "yes")
 
+# ── Payment Gateway (Razorpay-compatible HMAC-SHA256 flow) ──────
+# "sandbox" uses the local signed checkout simulator with identical order/verify/webhook flow.
+# "razorpay" calls the live Razorpay Orders API (https://api.razorpay.com/v1/orders).
+PAYMENT_PROVIDER = os.environ.get("PAYMENT_PROVIDER", "sandbox").strip().lower()
+RAZORPAY_KEY_ID = os.environ.get("RAZORPAY_KEY_ID", "")
+RAZORPAY_KEY_SECRET = os.environ.get("RAZORPAY_KEY_SECRET", "")
+RAZORPAY_WEBHOOK_SECRET = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "")
+SANDBOX_PAYMENT_SECRET = os.environ.get("SANDBOX_PAYMENT_SECRET", NOTIFY_SECRET)
+
 # ── Seed Admin (used only when admins table is empty) ──────────
 ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin1")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "admin1" if not IS_PRODUCTION else "")
@@ -91,6 +100,12 @@ def validate_production_config(service_name="app"):
         logger.warning(
             "ADMIN_PASSWORD is empty or default in production; ensure an admin exists in the admins table."
         )
+
+    if service_name in ("vehicle", "app") and PAYMENT_PROVIDER == "razorpay":
+        if not RAZORPAY_KEY_ID or not RAZORPAY_KEY_SECRET:
+            errors.append("RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are required when PAYMENT_PROVIDER=razorpay.")
+        if not RAZORPAY_WEBHOOK_SECRET:
+            errors.append("RAZORPAY_WEBHOOK_SECRET is required when PAYMENT_PROVIDER=razorpay.")
 
     if errors:
         raise RuntimeError("Invalid production configuration:\n- " + "\n- ".join(errors))

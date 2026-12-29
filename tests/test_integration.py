@@ -49,6 +49,7 @@ def _setup_test_env(tmpdir: str) -> str:
 
 def _reset_tables() -> None:
     tables = [
+        "payment_orders",
         "wallet_transactions",
         "notifications",
         "recharges",

@@ -1,0 +1,78 @@
+{% extends "layout.html" %}
+{% block content %}
+
+<div class="page-title">
+    🔐 <span>Secure <span class="title-accent">Checkout</span></span>
+</div>
+
+<div class="glass-card" style="max-width: 480px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
+        <h3 style="margin:0;">Wallet Recharge Order</h3>
+        <span class="badge" style="text-transform:uppercase;">{{ order.provider }}</span>
+    </div>
+
+    <div style="background: rgba(99,102,241,0.08); border-radius:12px; padding:1rem; margin-bottom:1.25rem;">
+        <div style="font-size:0.82rem; color:var(--text-sub);">Order ID</div>
+        <div style="font-family:monospace; font-weight:600; margin-bottom:0.65rem;">{{ order.order_id }}</div>
+        <div style="font-size:0.82rem; color:var(--text-sub);">Amount</div>
+        <div style="font-size:1.6rem; font-weight:700; color:var(--success);">₹{{ "%.2f"|format(order.amount) }} {{ order.currency }}</div>
+    </div>
+
+    {% if order.status == 'paid' %}
+        <div class="flash success">This order has already been paid and credited to your wallet.</div>
+        <a href="{{ url_for('recharge') }}" class="btn btn-primary btn-block">Back to Wallet</a>
+    {% elif order.status == 'failed' %}
+        <div class="flash error">This order failed ({{ order.failure_reason }}).</div>
+        <a href="{{ url_for('recharge') }}" class="btn btn-secondary btn-block">Try Again</a>
+    {% elif order.provider == 'razorpay' %}
+        <p style="font-size:0.88rem; color:var(--text-sub); margin-bottom:1rem;">
+            Proceed to Razorpay Checkout (UPI / Cards / NetBanking). Your wallet is credited only after HMAC-SHA256 signature verification.
+        </p>
+        <button id="rzp-pay-btn" type="button" class="btn btn-primary btn-block">Pay ₹{{ "%.2f"|format(order.amount) }} with Razorpay</button>
+        <form id="verify-form" method="POST" action="{{ url_for('api_verify_payment') }}" style="display:none;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="order_id" value="{{ order.order_id }}">
+            <input type="hidden" name="payment_id" id="verify-payment-id">
+            <input type="hidden" name="signature" id="verify-signature">
+        </form>
+        <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+        <script>
+            document.getElementById("rzp-pay-btn").addEventListener("click", function () {
+                const options = {
+                    key: "{{ razorpay_key_id }}",
+                    amount: {{ (order.amount * 100)|int }},
+                    currency: "{{ order.currency }}",
+                    name: "FuelPay",
+                    description: "Wallet Recharge ({{ order.order_id }})",
+                    order_id: "{{ order.order_id }}",
+                    handler: function (response) {
+                        document.getElementById("verify-payment-id").value = response.razorpay_payment_id;
+                        document.getElementById("verify-signature").value = response.razorpay_signature;
+                        document.getElementById("verify-form").submit();
+                    },
+                    theme: { color: "#6366f1" }
+                };
+                new Razorpay(options).open();
+            });
+        </script>
+    {% else %}
+        <p style="font-size:0.86rem; color:var(--text-sub); margin-bottom:1rem;">
+            <strong>Sandbox Checkout:</strong> Uses the exact same server-side <code>HMAC-SHA256</code> signature verification and idempotent ledger settlement pipeline as Razorpay production mode.
+        </p>
+        <form method="POST" action="{{ url_for('api_verify_payment') }}" style="margin-bottom:0.75rem;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="order_id" value="{{ order.order_id }}">
+            <input type="hidden" name="payment_id" value="{{ sandbox_payment_id }}">
+            <input type="hidden" name="signature" value="{{ sandbox_signature }}">
+            <button type="submit" class="btn btn-primary btn-block">Authorize &amp; Pay ₹{{ "%.2f"|format(order.amount) }}</button>
+        </form>
+        <form method="POST" action="{{ url_for('api_verify_payment') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="order_id" value="{{ order.order_id }}">
+            <input type="hidden" name="simulate_failure" value="1">
+            <button type="submit" class="btn btn-secondary btn-block">Simulate Payment Failure</button>
+        </form>
+    {% endif %}
+</div>
+
+{% endblock %}
