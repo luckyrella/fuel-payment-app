@@ -55,6 +55,12 @@ from utils import (
     sanitize,
     verify_notify_secret,
 )
+from services.auth_service import (
+    AuthenticationError,
+    VALID_STATE_CODES,
+    authenticate_vehicle,
+    validate_and_register_vehicle,
+)
 from wallet_service import (
     DuplicateResourceError,
     InsufficientBalanceError,
@@ -65,7 +71,6 @@ from wallet_service import (
     cancel_fuel_request,
     create_fuel_request,
     recharge_wallet,
-    register_vehicle,
 )
 
 logger = logging.getLogger("fuelpay.vehicle")
@@ -178,66 +183,17 @@ def logout():
 @app.route("/register", methods=["GET", "POST"])
 def register():
     if request.method == "POST":
-        vehicle_id = request.form.get("vehicle_id", "").strip().upper()
-        driver_name = sanitize(request.form.get("driver_name", ""))
-        phone = request.form.get("phone", "").strip()
-        password = request.form.get("password", "")
-        confirm_password = request.form.get("confirm_password", "")
-        pin = request.form.get("pin", "").strip()
-        wallet_str = request.form.get("wallet", "0")
-
-        if not vehicle_id or not driver_name or not password:
-            flash("Vehicle number, driver name and password are required.", "error")
-            return redirect(url_for("register"))
-
-        indian_plate_regex = r"^[A-Z]{2}[0-9]{2}[A-Z]{1,3}[0-9]{4}$"
-        if not re.match(indian_plate_regex, vehicle_id):
-            flash("Invalid vehicle number. Use Indian plate format: e.g. MH12AB1234, DL01C1234, TS09ABC1234", "error")
-            return redirect(url_for("register"))
-
-        state_code = vehicle_id[:2]
-        if state_code not in VALID_STATE_CODES:
-            flash(f"Invalid state code '{state_code}'. Must start with a valid Indian state code.", "error")
-            return redirect(url_for("register"))
-
-        if len(password) < 6:
-            flash("Password must be at least 6 characters.", "error")
-            return redirect(url_for("register"))
-
-        if password != confirm_password:
-            flash("Passwords do not match.", "error")
-            return redirect(url_for("register"))
-
-        if pin and (not pin.isdigit() or len(pin) != 4):
-            flash("PIN must be exactly 4 digits.", "error")
-            return redirect(url_for("register"))
-
-        if phone and (not phone.isdigit() or len(phone) != 10):
-            flash("Phone number must be exactly 10 digits.", "error")
-            return redirect(url_for("register"))
-
         try:
-            wallet = max(0.0, float(wallet_str))
-        except ValueError:
-            flash("Wallet must be a valid number.", "error")
-            return redirect(url_for("register"))
-
-        hashed_pw = generate_password_hash(password)
-        hashed_pin = generate_password_hash(pin) if pin else ""
-
-        try:
-            register_vehicle(
-                vehicle_id=vehicle_id,
-                driver_name=driver_name,
-                phone=phone,
-                hashed_password=hashed_pw,
-                hashed_pin=hashed_pin,
-                initial_wallet=wallet,
+            validate_and_register_vehicle(
+                vehicle_id=request.form.get("vehicle_id", ""),
+                driver_name=request.form.get("driver_name", ""),
+                phone=request.form.get("phone", ""),
+                password=request.form.get("password", ""),
+                confirm_password=request.form.get("confirm_password", ""),
+                pin=request.form.get("pin", ""),
+                wallet_str=request.form.get("wallet", "0"),
             )
-        except DuplicateResourceError as exc:
-            flash(str(exc), "error")
-            return redirect(url_for("register"))
-        except ValidationError as exc:
+        except (DuplicateResourceError, ValidationError) as exc:
             flash(str(exc), "error")
             return redirect(url_for("register"))
 
@@ -257,33 +213,17 @@ def login():
             flash(f"Too many login attempts. Please wait {LOCKOUT_MINUTES} minutes.", "error")
             return redirect(url_for("login"))
 
-        vehicle_id = request.form.get("vehicle_id", "").strip().upper()
-        password = request.form.get("password", "")
-
-        if not vehicle_id:
-            flash("Please enter a vehicle number.", "error")
-            return redirect(url_for("login"))
-
-        conn = get_db()
         try:
-            vehicle = conn.execute("SELECT * FROM vehicles WHERE vehicle_id=?", (vehicle_id,)).fetchone()
-        finally:
-            conn.close()
-
-        if not vehicle:
-            flash("Vehicle not found. Please register first.", "error")
+            vehicle = authenticate_vehicle(
+                request.form.get("vehicle_id", ""),
+                request.form.get("password", ""),
+            )
+        except AuthenticationError as exc:
+            flash(str(exc), "error")
             return redirect(url_for("login"))
-
-        if vehicle["password"]:
-            if not password:
-                flash("Please enter your password.", "error")
-                return redirect(url_for("login"))
-            if not check_password_hash(vehicle["password"], password):
-                flash("Invalid password.", "error")
-                return redirect(url_for("login"))
 
         session["role"] = "vehicle"
-        session["vehicle_id"] = vehicle_id
+        session["vehicle_id"] = vehicle["vehicle_id"]
         session["driver_name"] = vehicle["driver_name"]
         clear_rate_limit(_login_attempts, client_ip)
         return redirect(url_for("dashboard"))

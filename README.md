@@ -118,9 +118,13 @@ DATABASE_URL="postgresql://fuelpay:password@localhost:5432/fuelpay" \
 ├── config.py                     # Centralized env config & production fail-fast checks
 ├── db.py                         # PostgreSQL pool + SQLite dev/test adapter & schema
 ├── wallet_service.py             # Atomic transactions, Decimal math, ledger & reconciliation
+├── payment_service.py            # Razorpay-compatible HMAC-SHA256 orders, verify & webhooks
+├── services/
+│   ├── auth_service.py           # Vehicle, operator & admin auth/validation logic
+│   └── admin_service.py          # Admin analytics, settings, operators, orders & CSV exports
 ├── utils.py                      # Sanitization, notifications, rate limiting, HMAC check
-├── vehicle_app.py                # Vehicle Portal (Flask + Socket.IO, :5000)
-├── provider_app.py               # Provider / Admin Portal (Flask + Socket.IO, :5001)
+├── vehicle_app.py                # Thin Flask + Socket.IO controller (:5000)
+├── provider_app.py               # Thin Flask + Socket.IO controller (:5001)
 ├── scripts/
 │   └── migrate_sqlite_to_postgres.py
 ├── tests/
